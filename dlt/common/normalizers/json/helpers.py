@@ -1,12 +1,16 @@
 """
 Cached helper methods for all operations that are called often
 """
+
 from functools import lru_cache
-from typing import Any, Dict, List, Optional, Tuple, cast
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple, Union, cast
 
 from dlt.common.json import json
 from dlt.common.destination.utils import resolve_merge_strategy
-from dlt.common.normalizers.json.typing import RelationalNormalizerConfigPropagation
+from dlt.common.normalizers.json.typing import (
+    RelationalNormalizerConfigJsonFlatten,
+    RelationalNormalizerConfigPropagation,
+)
 from dlt.common.normalizers.naming import NamingConvention
 from dlt.common.normalizers.typing import TRowIdType
 from dlt.common.normalizers.utils import DLT_ID_LENGTH_BYTES
@@ -26,6 +30,15 @@ from dlt.common.schema.utils import (
     is_nested_table,
 )
 from dlt.common.utils import digest128, digest128b
+
+
+class TJsonColumnExpansionSpec(NamedTuple):
+    """Per-column configuration for JSON expansion hints."""
+
+    flatten_spec: Optional[Union[bool, List[str]]]
+    keep_original: bool
+    force_string: bool
+    max_depth: Optional[int]
 
 
 def shorten_fragments(naming: NamingConvention, *idents: str) -> str:
@@ -77,16 +90,21 @@ def is_nested_type(
     """For those paths the nested objects should be left in place.
     Cache perf: max_nesting < _r_lvl: ~2x faster, full check 10x faster
     """
-
-    # nesting level is counted backwards
-    # is we have traversed to or beyond the calculated nesting level, we detect a nested type
-    if _r_lvl <= 0:
-        return True
-
     column: TColumnSchema = None
     table = schema.tables.get(table_name)
     if table:
         column = table["columns"].get(field_name)
+
+    if _r_lvl <= 0:
+        if column is not None and column.get("x-json-flatten"):
+            return False
+        return True
+
+    # JSON expansion hints are handled in the expansion layer, not by nested-type detection.
+    # Only bypass when a hint is actually enabled (truthy) - explicit False must not interfere.
+    if column is not None and (column.get("x-json-flatten") or column.get("x-json-keep-original")):
+        return False
+
     if column is None or "data_type" not in column:
         data_type = schema.get_preferred_type(field_name)
     else:
@@ -157,6 +175,61 @@ def requires_root_key(
         has_column_with_prop(t, "root_key", include_incomplete=True)
         for t in get_nested_tables(schema.tables, table_name)
     )
+
+
+def get_json_flatten_config(schema: Schema) -> Optional[RelationalNormalizerConfigJsonFlatten]:
+    """Returns the `json_flatten` setting of the schema normalizers, None when not enabled."""
+    config = (schema._normalizers_config or {}).get("json", {}).get("config") or {}
+    return cast(Optional[RelationalNormalizerConfigJsonFlatten], config.get("json_flatten"))
+
+
+def apply_json_flatten_config(schema: Schema, table: TTableSchema) -> None:
+    """Adds `x-json-*` hints to the declared `json` columns of `table` when the schema
+    normalizers have `json_flatten` enabled.
+
+    Only columns that `table` declares with `data_type: json` (resource hints, `columns`,
+    Pydantic models) get the hints, never columns that the normalizer infers from the data, so
+    `max_table_nesting` keeps working the same. A column that has an `x-json-flatten` hint
+    already, including `False`, keeps its hints.
+    """
+    flatten_config = get_json_flatten_config(schema)
+    if flatten_config is None:
+        return
+    for column in table.get("columns", {}).values():
+        if column.get("data_type") != "json" or "x-json-flatten" in column:
+            continue
+        column["x-json-flatten"] = True
+        if flatten_config.get("keep_original") and "x-json-keep-original" not in column:
+            column["x-json-keep-original"] = True
+        if flatten_config.get("force_string") and "x-json-flatten-force-string" not in column:
+            column["x-json-flatten-force-string"] = True
+        if (
+            max_depth := flatten_config.get("max_depth")
+        ) is not None and "x-json-flatten-max-depth" not in column:
+            column["x-json-flatten-max-depth"] = max_depth
+
+
+def get_json_expansion_columns(
+    schema: Schema, table_name: str
+) -> Dict[str, TJsonColumnExpansionSpec]:
+    """Return expansion config for columns with x-json-* hints in `table_name`.
+
+    Returns an empty dict when no such columns exist or the table is not in the schema.
+    """
+    table = schema.tables.get(table_name)
+    if not table:
+        return {}
+    result: Dict[str, TJsonColumnExpansionSpec] = {}
+    for col_name, col in table["columns"].items():
+        flatten_spec: Optional[Union[bool, List[str]]] = col.get("x-json-flatten")
+        keep_original: bool = bool(col.get("x-json-keep-original"))
+        force_string: bool = bool(col.get("x-json-flatten-force-string"))
+        max_depth: Optional[int] = col.get("x-json-flatten-max-depth")
+        if flatten_spec or keep_original:
+            result[col_name] = TJsonColumnExpansionSpec(
+                flatten_spec, keep_original, force_string, max_depth
+            )
+    return result
 
 
 def get_row_hash(row: Dict[str, Any], subset: Optional[List[str]] = None) -> str:
