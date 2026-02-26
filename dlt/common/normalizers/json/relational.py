@@ -17,6 +17,7 @@ from dlt.common.data_types.type_helpers import (
     PY_TYPE_TO_SC_TYPE,
     _COERCE_DISPATCH,
     coerce_value,
+    json_to_str,
     py_type_to_sc_type,
 )
 from dlt.common.data_types.typing import TDataType
@@ -30,6 +31,7 @@ from dlt.common.schema.typing import (
     C_DLT_LOAD_ID,
     TColumnName,
     TSimpleRegex,
+    TTableSchema,
 )
 from dlt.common.schema.utils import (
     column_name_validator,
@@ -53,7 +55,16 @@ from dlt.common.normalizers.json.helpers import (
     get_row_hash,
     requires_root_key,
 )
+from dlt.common.normalizers.json.expansion import expand_json_column
 from dlt.common.validation import validate_dict
+
+
+def _in_flatten_descendant(table_schema: Optional[TTableSchema], path: Tuple[str, ...]) -> bool:
+    """Check if the current path is inside an x-json-flatten column subtree."""
+    if not table_schema or not path:
+        return False
+    root_col = table_schema["columns"].get(path[0])
+    return root_col is not None and bool(root_col.get("x-json-flatten"))
 
 
 class DataItemNormalizer(DataItemNormalizerBase[RelationalNormalizerConfig]):
@@ -132,6 +143,9 @@ class DataItemNormalizer(DataItemNormalizerBase[RelationalNormalizerConfig]):
         self._should_be_nested = lru_cache(maxsize=None)(
             partial(normalize_helpers.should_be_nested, self.schema)
         )
+        self._get_json_expansion_columns = lru_cache(maxsize=None)(
+            partial(normalize_helpers.get_json_expansion_columns, self.schema)
+        )
         self._get_propagation_mapping = (
             lru_cache(maxsize=None)(partial(get_propagation_mapping, self.propagation_config))
             if self.propagation_config
@@ -164,6 +178,8 @@ class DataItemNormalizer(DataItemNormalizerBase[RelationalNormalizerConfig]):
         is_nested_type = self._is_nested_type
         EMPTY_KEY = self.EMPTY_KEY_IDENTIFIER
 
+        table_schema = self.schema.tables.get(table)
+
         stack: List[Tuple[Dict[str, Any], int, Tuple[str, ...]]] = [(dict_row, _r_lvl, ())]
 
         while stack:
@@ -173,11 +189,14 @@ class DataItemNormalizer(DataItemNormalizerBase[RelationalNormalizerConfig]):
                 nested_name = norm_k if not path else shorten_fragments(*path, norm_k)
                 v_type = type(v)
                 if v_type is dict:
-                    if not is_nested_type(table, nested_name, r_lvl):
+                    # Bypass max_table_nesting for sub-fields of x-json-flatten columns
+                    if not is_nested_type(table, nested_name, r_lvl) or (
+                        r_lvl <= 0 and _in_flatten_descendant(table_schema, path)
+                    ):
                         stack.append((v, r_lvl - 1, path + (norm_k,)))
                         continue
                 elif v_type is list:
-                    if not is_nested_type(table, nested_name, r_lvl):
+                    if not (r_lvl <= 0 or is_nested_type(table, nested_name, r_lvl)):
                         out_rec_list[path + (normalize_table_identifier(k),)] = v
                         continue
 
@@ -273,6 +292,47 @@ class DataItemNormalizer(DataItemNormalizerBase[RelationalNormalizerConfig]):
                 self._add_row_id(table, wrap_v, wrap_v, parent_row_id, idx, is_root)
                 yield (table, parent_path, ident_path), wrap_v
 
+    def _expand_json_columns(
+        self, table: str, dict_row: DictStrAny
+    ) -> Tuple[DictStrAny, DictStrAny]:
+        """Applies the `x-json-*` hints of `table` to `dict_row` before it is flattened.
+
+        Returns the row with expanded JSON columns replaced by dicts, and the original values
+        to put back on their columns after flattening (`x-json-keep-original`). The row is
+        returned unchanged if `table` has no such hints. Also used by the Arrow normalizer, so
+        both produce the same columns.
+        """
+        originals_to_inject: DictStrAny = {}
+        json_expansion_cols = self._get_json_expansion_columns(table)
+        if not json_expansion_cols:
+            return dict_row, originals_to_inject
+        expanded_row = dict_row.copy()
+        for column_name, spec in json_expansion_cols.items():
+            if column_name not in dict_row:
+                continue
+            # keep_original on a native dict with no flatten_spec: let the dict pass
+            # through to _flatten for normal expansion and cache the serialized original
+            if (
+                not spec.flatten_spec
+                and spec.keep_original
+                and isinstance(dict_row[column_name], dict)
+            ):
+                originals_to_inject[column_name] = json_to_str(dict_row[column_name])
+                continue
+            if spec.flatten_spec or spec.keep_original:
+                original_value, expanded_dict = expand_json_column(
+                    dict_row[column_name],
+                    spec.flatten_spec,
+                    spec.keep_original,
+                    spec.force_string,
+                    spec.max_depth,
+                )
+                if expanded_dict is not None:
+                    expanded_row[column_name] = expanded_dict
+                if spec.keep_original:
+                    originals_to_inject[column_name] = original_value
+        return expanded_row, originals_to_inject
+
     def _normalize_row(
         self,
         dict_row: DictStrAny,
@@ -285,8 +345,17 @@ class DataItemNormalizer(DataItemNormalizerBase[RelationalNormalizerConfig]):
         is_root: bool = False,
     ) -> TNormalizedRowIterator:
         table = self._shorten_fragments(*parent_path, *ident_path)
+
+        # apply JSON expansion hints before running the standard flattening logic
+        dict_row, originals_to_inject = self._expand_json_columns(table, dict_row)
+
         # flatten current row and extract all lists to recur into
         flattened_row, lists = self._flatten(table, dict_row, _r_lvl)
+
+        # inject original values back onto their source columns after flattening
+        for col, orig_val in originals_to_inject.items():
+            flattened_row[col] = orig_val
+
         # only extend row if there's something to extend
         if extend:
             flattened_row.update(extend)
@@ -407,6 +476,7 @@ class DataItemNormalizer(DataItemNormalizerBase[RelationalNormalizerConfig]):
         self._is_nested_type.cache_clear()
         self._should_be_nested.cache_clear()
         self._get_root_row_id_type.cache_clear()
+        self._get_json_expansion_columns.cache_clear()
         if self._get_propagation_mapping:
             self._get_propagation_mapping.cache_clear()
 
@@ -467,7 +537,7 @@ class DataItemNormalizer(DataItemNormalizerBase[RelationalNormalizerConfig]):
         """Normalizes all known column identifiers according to the schema and then validates the configuration"""
 
         def _normalize_prop(
-            mapping: Mapping[TColumnName, TColumnName]
+            mapping: Mapping[TColumnName, TColumnName],
         ) -> Dict[TColumnName, TColumnName]:
             return {
                 TColumnName(schema.naming.normalize_path(from_col)): TColumnName(
