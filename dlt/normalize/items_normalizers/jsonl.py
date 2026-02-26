@@ -158,48 +158,13 @@ class JsonLItemsNormalizer(ItemsNormalizer):
 
                     # if we detect a migration, check schema contract
                     if partial_table:
-                        schema_contract = self._table_contracts.setdefault(
-                            table_name,
-                            schema.resolve_contract_settings_for_table(
-                                table_name
-                                if table_name in schema.tables
-                                else parent_table or table_name
-                            ),  # parent_table, if present, exists in the schema
+                        row = self._evolve_schema(
+                            table_name, parent_table, row, partial_table, schema_update
                         )
-
-                        partial_table, filters = schema.apply_schema_contract(
-                            schema_contract, partial_table, data_item=row
-                        )
-                        if filters:
-                            for entity, name, mode in filters:
-                                if entity == "tables":
-                                    self._filtered_tables.add(name)
-                                elif entity == "columns":
-                                    filtered_columns = self._filtered_tables_columns.setdefault(
-                                        table_name, {}
-                                    )
-                                    filtered_columns[name] = mode
-
-                        if partial_table is None:
-                            # discard migration and row
+                        if not row:
+                            # discarded by the schema contract
                             should_descend = False
                             continue
-                        # theres a new table or new columns in existing table
-                        # update schema and save the change
-                        schema.update_table(partial_table, normalize_identifiers=False)
-                        table_updates = schema_update.setdefault(table_name, [])
-                        table_updates.append(partial_table)
-
-                        # update our columns
-                        column_schemas[table_name] = schema.get_table_columns(table_name)
-
-                        # apply new filters
-                        if filtered_columns and filters:
-                            row = self._filter_columns(filtered_columns, row)
-                            # do not continue if new filters skipped the full row
-                            if not row:
-                                should_descend = False
-                                continue
 
                     # get current columns schema
                     columns = column_schemas.get(table_name)
@@ -222,6 +187,54 @@ class JsonLItemsNormalizer(ItemsNormalizer):
         for table_name, count in row_counts.items():
             self._report_progress(table_name, count)
         return schema_update
+
+    def _evolve_schema(
+        self,
+        table_name: str,
+        parent_table: str,
+        row: DictStrAny,
+        partial_table: TPartialTableSchema,
+        schema_update: TSchemaUpdate,
+    ) -> Optional[DictStrAny]:
+        """Applies the schema contract to `partial_table` inferred from `row` and updates the schema.
+
+        Records the change in `schema_update`. Returns `row` without the columns filtered by the
+        contract, or None if the row must be discarded.
+        """
+        schema = self.schema
+        schema_contract = self._table_contracts.setdefault(
+            table_name,
+            schema.resolve_contract_settings_for_table(
+                table_name if table_name in schema.tables else parent_table or table_name
+            ),  # parent_table, if present, exists in the schema
+        )
+
+        partial_table, filters = schema.apply_schema_contract(
+            schema_contract, partial_table, data_item=row
+        )
+        if filters:
+            for entity, name, mode in filters:
+                if entity == "tables":
+                    self._filtered_tables.add(name)
+                elif entity == "columns":
+                    self._filtered_tables_columns.setdefault(table_name, {})[name] = mode
+
+        if partial_table is None:
+            # discard migration and row
+            return None
+        # theres a new table or new columns in existing table
+        # update schema and save the change
+        schema.update_table(partial_table, normalize_identifiers=False)
+        schema_update.setdefault(table_name, []).append(partial_table)
+
+        # update our columns
+        self._column_schemas[table_name] = schema.get_table_columns(table_name)
+
+        # apply new filters
+        filtered_columns = self._filtered_tables_columns.get(table_name)
+        if filtered_columns and filters:
+            row = self._filter_columns(filtered_columns, row)
+        return row
 
     def _coerce_row(
         self, table_name: str, parent_table: str, row: StrAny
