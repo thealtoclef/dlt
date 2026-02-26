@@ -13,6 +13,7 @@ from typing import (
     Sequence,
     Tuple,
     Any,
+    Union,
 )
 from typing_extensions import Self
 
@@ -22,7 +23,10 @@ from dlt.common.configuration.specs import known_sections
 from dlt.common.configuration.specs.base_configuration import ContainerInjectableContext, configspec
 from dlt.common.configuration.specs.config_section_context import ConfigSectionContext
 from dlt.common.normalizers.json.relational import DataItemNormalizer as RelationalNormalizer
-from dlt.common.normalizers.json.typing import RelationalNormalizerConfig
+from dlt.common.normalizers.json.typing import (
+    RelationalNormalizerConfig,
+    RelationalNormalizerConfigJsonFlatten,
+)
 from dlt.common.schema import Schema
 from dlt.common.schema.typing import TColumnName, TSchemaContract
 from dlt.common.typing import StrAny, TDataItem
@@ -411,6 +415,36 @@ class DltSource(Iterable[TDataItem]):
             RelationalNormalizer.update_normalizer_config(self._schema, {"max_nesting": value})
 
     @property
+    def json_flatten(self) -> Optional[RelationalNormalizerConfigJsonFlatten]:
+        """Flattens every column declared with `data_type: json` into columns of its keys, as
+        the `x-json-flatten` column hint does. None when disabled.
+
+        Set it to True, or to a dict with `keep_original`, `force_string` and `max_depth`
+        (see `dlt.mark.with_json_flatten`). Applies to the columns declared in resource hints,
+        not to columns inferred from the data. Columns with their own `x-json-flatten` hint,
+        including False, keep it. Columns flattened in earlier loads keep their hints when the
+        setting is disabled.
+        """
+        return RelationalNormalizer.get_normalizer_config(self._schema).get("json_flatten")
+
+    @json_flatten.setter
+    def json_flatten(self, value: Union[bool, None, RelationalNormalizerConfigJsonFlatten]) -> None:
+        if not value:
+            # this also check the normalizer type
+            config = RelationalNormalizer.get_normalizer_config(self._schema)
+            config.pop("json_flatten", None)
+        else:
+            flatten_config: RelationalNormalizerConfigJsonFlatten = (
+                {} if value is True else dict(value)  # type: ignore[assignment]
+            )
+            config = RelationalNormalizer.get_normalizer_config(self._schema)
+            # replace, do not merge with the previous setting
+            config.pop("json_flatten", None)
+            RelationalNormalizer.update_normalizer_config(
+                self._schema, {"json_flatten": flatten_config}
+            )
+
+    @property
     def root_key(self) -> Optional[bool]:
         """Enables merging on all resources by propagating root foreign key to nested tables.
         This option is most useful if you plan to change write disposition of a resource to disable/enable merge.
@@ -619,7 +653,9 @@ class DltSource(Iterable[TDataItem]):
             Container().injectable_context(source_context),
             Container().injectable_context(schema_context),
         ):
-            pipe_iterator: ManagedPipeIterator = ManagedPipeIterator.from_pipes(self._resources.selected_pipes)  # type: ignore
+            pipe_iterator: ManagedPipeIterator = ManagedPipeIterator.from_pipes(
+                self._resources.selected_pipes
+            )  # type: ignore
         pipe_iterator.set_context([section_context, state_context, schema_context, source_context])
         _iter = map(lambda item: item.item, pipe_iterator)
         return flatten_list_or_items(_iter)

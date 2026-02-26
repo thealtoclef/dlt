@@ -276,6 +276,8 @@ class Extractor:
         nested_tables_schema = resource.compute_nested_table_schemas(
             root_table_schema["name"], self.naming, items, meta
         )
+        for table_schema in (root_table_schema, *nested_tables_schema):
+            normalize_helpers.apply_json_flatten_config(self.schema, table_schema)
         # we need to re-normalize name to support legacy normalization mode which we will
         # drop in next major version
         # TODO: drop in 2.0 also drop SCHEMA__USE_BREAK_PATH_ON_NORMALIZE

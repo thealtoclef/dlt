@@ -1,6 +1,7 @@
-from typing import List, Dict, Set, Any
+from typing import List, Dict, Optional, Set, Any
 
 from dlt.common import logger
+from dlt.common.data_types.type_helpers import json_to_str
 from dlt.common.data_writers.writers import ArrowToObjectAdapter
 from dlt.common.json import json
 from dlt.common.metrics import DataWriterMetrics
@@ -17,6 +18,7 @@ from dlt.common.storages.load_package import ParsedLoadJobFileName
 from dlt.common.runtime.collector import Collector, NULL_COLLECTOR
 from dlt.normalize.configuration import NormalizeConfiguration
 from dlt.normalize.items_normalizers.base import ItemsNormalizer
+from dlt.normalize.items_normalizers.jsonl import JsonLItemsNormalizer
 
 
 class ArrowItemsNormalizer(ItemsNormalizer):
@@ -44,10 +46,146 @@ class ArrowItemsNormalizer(ItemsNormalizer):
             collector=collector,
         )
         self._null_only_columns: Dict[str, Set[str]] = {}
+        self._json_coercer: Optional[JsonLItemsNormalizer] = None
 
     @property
     def null_only_columns(self) -> Dict[str, Set[str]]:
+        if self._json_coercer:
+            for table_name, columns in self._json_coercer.null_only_columns.items():
+                self._null_only_columns.setdefault(table_name, set()).update(columns)
         return self._null_only_columns
+
+    def _get_json_flatten_columns(self, root_table_name: str, arrow_names: List[str]) -> List[str]:
+        """Returns the columns of the Arrow table with an `x-json-flatten` hint.
+
+        `x-json-keep-original` alone does not change JSON strings, so it needs no rewrite.
+        """
+        data_normalizer = self.schema.data_item_normalizer
+        if not isinstance(data_normalizer, RelationalNormalizer):
+            return []
+        expansion_columns = data_normalizer._get_json_expansion_columns(root_table_name)
+        return [
+            name
+            for name in arrow_names
+            if name in expansion_columns and expansion_columns[name].flatten_spec
+        ]
+
+    def _flatten_json_columns(
+        self,
+        batch: Any,
+        root_table_name: str,
+        json_columns: List[str],
+        schema_update: TSchemaUpdate,
+    ) -> Any:
+        """Expands JSON columns of `batch` into flattened columns, like for Python objects.
+
+        Each row of the JSON columns goes through the same expansion and flattening as a Python
+        object row, and the flattened values through the same type inference, coercion and
+        schema contract. Both paths therefore create the same columns, types and variants.
+
+        Arrow items cannot create nested tables: lists inside the expanded JSON are stored as
+        `json` columns, as if `max_table_nesting` was reached. Python object rows that arrive
+        later keep the lists in those columns too, because the columns exist with `json` type.
+
+        Expanded rows of a JSON column are set to null unless `x-json-keep-original` is set.
+        Rows whose value is null, not valid JSON, or not a JSON object keep their value.
+        """
+        from dlt.common.libs.pyarrow import pyarrow as pa
+        from dlt.common.libs.pyarrow import get_py_arrow_datatype
+        import pyarrow.compute as pc
+
+        data_normalizer: RelationalNormalizer = self.schema.data_item_normalizer  # type: ignore[assignment]
+        if self._json_coercer is None:
+            # provides the filters, type inference, coercion and schema contract of Python
+            # objects, it does not write any items
+            self._json_coercer = JsonLItemsNormalizer(
+                self.item_storage,
+                self.load_storage,
+                self.normalize_storage,
+                self.schema,
+                self.load_id,
+                self.config,
+            )
+        coercer = self._json_coercer
+        shorten_fragments = self.schema.naming.shorten_fragments
+        max_nesting = data_normalizer._get_table_nesting_level(
+            root_table_name, data_normalizer.max_nesting
+        )
+
+        num_rows = batch.num_rows
+        flattened: Dict[str, List[Any]] = {}
+        expanded_mask: Dict[str, List[bool]] = {name: [False] * num_rows for name in json_columns}
+        for idx, json_row in enumerate(batch.select(json_columns).to_pylist()):
+            expanded_row, originals = data_normalizer._expand_json_columns(
+                root_table_name, json_row
+            )
+            flat_row: Dict[str, Any] = {}
+            for name in json_columns:
+                expanded = expanded_row[name]
+                if not isinstance(expanded, dict):
+                    continue
+                expanded_mask[name][idx] = name not in originals
+                values, lists = data_normalizer._flatten(
+                    root_table_name, {name: expanded}, max_nesting
+                )
+                flat_row.update(values)
+                for path, value in lists.items():
+                    flat_row[shorten_fragments(*path)] = value
+            # same order as for Python objects: filters, coercion, schema contract
+            flat_row = coercer._filter_row(root_table_name, flat_row)  # type: ignore[assignment]
+            if filtered_columns := coercer._filtered_tables_columns.get(root_table_name):
+                flat_row = coercer._filter_columns(filtered_columns, flat_row)
+            if flat_row is None:
+                self._raise_discard_row_not_supported(root_table_name)
+            if not flat_row:
+                continue
+            flat_row, partial_table = coercer._coerce_row(root_table_name, None, flat_row)
+            if partial_table:
+                flat_row = coercer._evolve_schema(
+                    root_table_name, None, flat_row, partial_table, schema_update
+                )
+                if flat_row is None:
+                    self._raise_discard_row_not_supported(root_table_name)
+            for name, value in flat_row.items():
+                if name not in flattened:
+                    flattened[name] = [None] * num_rows
+                flattened[name][idx] = value
+
+        # null out expanded values, keep the rest
+        for name in json_columns:
+            mask = expanded_mask[name]
+            if any(mask):
+                idx = batch.schema.get_field_index(name)
+                json_values = batch.column(idx)
+                batch = batch.set_column(
+                    idx,
+                    batch.schema.field(name).with_nullable(True),
+                    pc.if_else(pa.array(mask), pa.scalar(None, type=json_values.type), json_values),
+                )
+
+        columns_schema = self.schema.get_table_columns(root_table_name)
+        caps = self.config.destination_capabilities
+        for name, column_values in flattened.items():
+            column = columns_schema[name]
+            if column["data_type"] == "json":
+                column_values = [None if v is None else json_to_str(v) for v in column_values]
+            data = pa.array(column_values, type=get_py_arrow_datatype(column, caps, "UTC"))
+            idx = batch.schema.get_field_index(name)
+            if idx == -1:
+                batch = batch.append_column(name, data)
+                continue
+            # the Arrow table already has a column with the flattened name: flattened values
+            # win, like for Python objects, and the other rows keep their value
+            existing = batch.column(idx).combine_chunks().cast(data.type)
+            batch = batch.set_column(idx, batch.schema.field(name), pc.coalesce(data, existing))
+        return batch
+
+    @staticmethod
+    def _raise_discard_row_not_supported(table_name: str) -> None:
+        raise NotImplementedError(
+            f"Schema contract of table `{table_name}` discards rows with new columns. Discarding"
+            " rows is not supported when JSON columns of Arrow items are flattened."
+        )
 
     def _collect_null_columns_from_arrow_metadata(
         self, arrow_schema: Any, root_table_name: str
@@ -70,6 +208,7 @@ class ArrowItemsNormalizer(ItemsNormalizer):
         extracted_items_file: str,
         root_table_name: str,
         add_dlt_id: bool,
+        json_columns: List[str] = None,
     ) -> List[TSchemaUpdate]:
         from dlt.common.libs import pyarrow
         from dlt.common.libs.pyarrow import pyarrow as pa
@@ -121,6 +260,13 @@ class ArrowItemsNormalizer(ItemsNormalizer):
                 self._maybe_cancel()
                 items_count += batch.num_rows
                 self._report_progress(root_table_name, batch.num_rows)
+                if json_columns:
+                    batch = self._flatten_json_columns(
+                        batch, root_table_name, json_columns, schema_update
+                    )
+                    # flattening may add columns to the schema: order and fill each batch
+                    columns_schema = schema.get_table_columns(root_table_name)
+                    should_normalize = is_native_arrow_writer
                 # we may need to normalize
                 if is_native_arrow_writer and should_normalize is None:
                     should_normalize = pyarrow.should_normalize_arrow_schema(
@@ -180,8 +326,13 @@ class ArrowItemsNormalizer(ItemsNormalizer):
             self.config.parquet_normalizer.add_dlt_id
             and self.schema.naming.normalize_identifier(C_DLT_ID) not in arrow_schema.names
         )
+        json_columns = self._get_json_flatten_columns(root_table_name, arrow_schema.names)
         # if we need to add any columns or the file format is not parquet, we can't just import files
-        must_rewrite = add_dlt_id or self.item_storage.writer_spec.file_format != "parquet"
+        must_rewrite = (
+            add_dlt_id
+            or bool(json_columns)
+            or self.item_storage.writer_spec.file_format != "parquet"
+        )
         if not must_rewrite:
             # in rare cases normalization may be needed
             must_rewrite = pyarrow.should_normalize_arrow_schema(
@@ -193,12 +344,12 @@ class ArrowItemsNormalizer(ItemsNormalizer):
         if must_rewrite:
             logger.info(
                 f"Table {root_table_name} parquet file {extracted_items_file} must be rewritten:"
-                f" add_dlt_id: {add_dlt_id} destination file"
+                f" add_dlt_id: {add_dlt_id}, flatten JSON columns: {json_columns}, destination file"
                 f" format: {self.item_storage.writer_spec.file_format} or due to required"
                 " normalization "
             )
             schema_update = self._write_with_dlt_columns(
-                extracted_items_file, root_table_name, add_dlt_id
+                extracted_items_file, root_table_name, add_dlt_id, json_columns
             )
             return schema_update
 
