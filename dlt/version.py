@@ -6,7 +6,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
 DLT_IMPORT_NAME = "dlt"
-PKG_NAME = DLT_PKG_NAME = "dlt"
+PKG_NAME = DLT_PKG_NAME = "dlt_core"
 __version__ = pkg_version(DLT_PKG_NAME)
 DLT_PKG_REQUIREMENT = f"{DLT_PKG_NAME}=={__version__}"
 
