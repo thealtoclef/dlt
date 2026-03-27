@@ -327,14 +327,14 @@ class IcebergLoadFilesystemJob(TableFormatLoadFilesystemJob):
         if self._load_table["write_disposition"] == "merge" and table is not None:
             merge_iceberg_table(
                 table=table,
-                data=arrow_dataset.to_table(),
+                data=arrow_dataset,
                 schema=self._load_table,
                 load_table_name=self.load_table_name,
             )
         else:
             write_iceberg_table(
                 table=table,
-                data=arrow_dataset.to_table(),
+                data=arrow_dataset,
                 write_disposition=self._load_table["write_disposition"],
             )
 
