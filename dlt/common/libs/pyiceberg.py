@@ -1,11 +1,10 @@
 import os
-from typing import Callable, Dict, Any, List, Optional, Sequence, Tuple, Union
+from typing import Callable, Dict, Any, Iterator, List, Optional, Sequence, Tuple, Union
 from pathlib import Path
 import warnings
 import time
 
 from fsspec import AbstractFileSystem
-from packaging.version import Version
 
 from dlt import version
 from dlt.common import logger
@@ -67,21 +66,6 @@ _TRANSFORM_LOOKUP: Dict[str, Callable[[Optional[int]], Transform[Any, Any]]] = {
     "truncate": lambda w: TruncateTransform(w),
 }
 
-pyiceberg_semver = Version(pyiceberg.__version__)
-
-if pyiceberg_semver < Version("0.10.0"):
-    import pyiceberg.io.pyarrow as _pio
-
-    _orig_get_kwargs = _pio._get_parquet_writer_kwargs
-
-    def _patched_get_parquet_writer_kwargs(table_properties):  # type: ignore[no-untyped-def]
-        """Return the original kwargs **plus** store_decimal_as_integer=True."""
-        kwargs = _orig_get_kwargs(table_properties)
-        kwargs.setdefault("store_decimal_as_integer", True)
-        return kwargs
-
-    _pio._get_parquet_writer_kwargs = _patched_get_parquet_writer_kwargs
-
 
 def ensure_iceberg_compatible_arrow_schema(schema: pa.Schema) -> pa.Schema:
     ARROW_TO_ICEBERG_COMPATIBLE_ARROW_TYPE_MAP = {
@@ -99,60 +83,85 @@ def ensure_iceberg_compatible_arrow_data(data: pa.Table) -> pa.Table:
 
 def write_iceberg_table(
     table: IcebergTable,
-    data: pa.Table,
+    data: Any,
     write_disposition: TWriteDisposition,
 ) -> None:
+    """Appends or replaces `table` data with arrow table or dataset `data` in a single commit."""
+    from pyiceberg.expressions import AlwaysTrue
+
     start_ts = time.monotonic()
-    # pyiceberg writes always writes a block even when empty which breaks duckdb2.0
-    # remove truncate workaround once https://github.com/apache/iceberg-python/pull/4008 is released
-    if data.num_rows == 0:
-        if write_disposition == "replace":
-            truncate_iceberg_table(table)
-    elif write_disposition == "append":
-        table.append(ensure_iceberg_compatible_arrow_data(data))
-    elif write_disposition == "replace":
-        table.overwrite(ensure_iceberg_compatible_arrow_data(data))
+    total_rows = 0
+    with table.transaction() as txn:
+        if write_disposition == "replace" and table.current_snapshot() is not None:
+            txn.delete(delete_filter=AlwaysTrue())
+        for chunk in _iter_data_chunks(data):
+            # pyiceberg writes a data file even for empty tables which breaks duckdb2.0
+            if chunk.num_rows == 0:
+                continue
+            total_rows += chunk.num_rows
+            txn.append(chunk)
     logger.debug(
-        f"pyiceberg: {write_disposition} arrow with {data.num_rows} rows to table {table.name()} at"
-        f" location {table.location()} took {(time.monotonic() - start_ts)} seconds."
+        f"pyiceberg: {write_disposition} {total_rows} rows to table {table.name()} at"
+        f" {table.location()} took {time.monotonic() - start_ts:.1f}s"
     )
 
 
 def merge_iceberg_table(
     table: IcebergTable,
-    data: pa.Table,
+    data: Any,
     schema: TTableSchema,
     load_table_name: str,
 ) -> None:
-    """Merges in-memory Arrow data into on-disk Iceberg table."""
+    """Merges arrow table or dataset `data` into on-disk Iceberg table in a single commit."""
     strategy = schema["x-merge-strategy"]  # type: ignore[typeddict-item]
-    if strategy in ("upsert", "insert-only"):
-        # evolve schema
-        with table.update_schema() as update:
-            update.union_by_name(ensure_iceberg_compatible_arrow_schema(data.schema))
+    if strategy not in ("upsert", "insert-only"):
+        raise ValueError(
+            f'Merge strategy "{strategy}" is not supported for Iceberg tables. '
+            f'Table: "{load_table_name}".'
+        )
+    start_ts = time.monotonic()
+    total_rows = 0
 
-        if "parent" in schema:
-            join_cols = [get_first_column_name_with_prop(schema, "unique")]
-        else:
-            join_cols = get_columns_names_with_prop(schema, "primary_key")
+    compatible_schema = ensure_iceberg_compatible_arrow_schema(data.schema)
+    with table.update_schema() as update:
+        update.union_by_name(compatible_schema)
 
-        # TODO: replace the batching method with transaction with pyiceberg's release after 0.9.1
-        for rb in data.to_batches(max_chunksize=1_000):
-            batch_tbl = pa.Table.from_batches([rb])
-            batch_tbl = ensure_iceberg_compatible_arrow_data(batch_tbl)
+    # txn.upsert() scans with the schema of the current snapshot which fails on new columns,
+    # an empty append creates a snapshot that references the evolved schema
+    current_snapshot = table.current_snapshot()
+    if current_snapshot is None or current_snapshot.schema_id != table.schema().schema_id:
+        table.append(compatible_schema.empty_table())
 
-            table.upsert(
-                df=batch_tbl,
+    if "parent" in schema:
+        join_cols = [get_first_column_name_with_prop(schema, "unique")]
+    else:
+        join_cols = get_columns_names_with_prop(schema, "primary_key")
+
+    with table.transaction() as txn:
+        for chunk in _iter_data_chunks(data):
+            if chunk.num_rows == 0:
+                continue
+            total_rows += chunk.num_rows
+            txn.upsert(
+                df=chunk,
                 join_cols=join_cols,
                 when_matched_update_all=strategy == "upsert",
                 when_not_matched_insert_all=True,
                 case_sensitive=True,
             )
-    else:
-        raise ValueError(
-            f'Merge strategy "{strategy}" is not supported for Iceberg tables. '
-            f'Table: "{load_table_name}".'
-        )
+    logger.debug(
+        f"pyiceberg: merge {total_rows} rows into table {table.name()} at"
+        f" {table.location()} took {time.monotonic() - start_ts:.1f}s"
+    )
+
+
+def _iter_data_chunks(data: Any) -> Iterator[pa.Table]:
+    """Yields Iceberg compatible tables, one per file of `data` dataset or `data` table itself."""
+    if isinstance(data, pa.Table):
+        yield ensure_iceberg_compatible_arrow_data(data)
+        return
+    for fragment in data.get_fragments():
+        yield ensure_iceberg_compatible_arrow_data(fragment.to_table(schema=data.schema))
 
 
 def get_sql_catalog(
