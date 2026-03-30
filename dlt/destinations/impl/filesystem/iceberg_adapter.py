@@ -299,3 +299,22 @@ def get_partition_specs(table_schema: TTableSchema, schema_name: str) -> List[Pa
                 "and in partition hints.",
             )
     return create_identity_specs(partition_columns) + hint_specs
+
+
+def get_column_descriptions(table_schema: TTableSchema) -> Dict[str, str]:
+    """Extracts column descriptions from dlt table schema columns.
+
+    Args:
+        table_schema: dlt table schema with column definitions.
+
+    Returns:
+        A dictionary mapping column names to their description strings.
+        Columns without descriptions are omitted.
+    """
+    descriptions: Dict[str, str] = {}
+    for col_name, col in table_schema.get("columns", {}).items():
+        desc = col.get("description")
+        if desc:
+            descriptions[col_name] = desc
+
+    return descriptions
