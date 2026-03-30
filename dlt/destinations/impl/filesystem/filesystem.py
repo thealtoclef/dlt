@@ -106,6 +106,7 @@ from dlt.destinations.impl.filesystem.configuration import (
 )
 from dlt.destinations.impl.filesystem.iceberg_adapter import (
     TABLE_PROPERTIES_HINT,
+    get_column_descriptions,
     get_partition_specs,
 )
 from dlt.destinations import path_utils
@@ -286,7 +287,10 @@ class IcebergLoadFilesystemJob(TableFormatLoadFilesystemJob):
             write_iceberg_table,
             merge_iceberg_table,
             create_table,
+            add_column_docs_to_arrow_schema,
         )
+
+        column_descriptions = get_column_descriptions(self._load_table)
 
         arrow_dataset = self.arrow_dataset
         try:
@@ -294,6 +298,7 @@ class IcebergLoadFilesystemJob(TableFormatLoadFilesystemJob):
                 "iceberg",
                 self.load_table_name,
                 schema=arrow_dataset.schema,
+                column_descriptions=column_descriptions,
             )
         except DestinationUndefinedEntity:
             location = self._job_client.get_open_table_location("iceberg", self.load_table_name)
@@ -313,7 +318,7 @@ class IcebergLoadFilesystemJob(TableFormatLoadFilesystemJob):
                 self._job_client.get_open_table_catalog("iceberg"),
                 table_id,
                 table_location=location,
-                schema=arrow_dataset.schema,
+                schema=add_column_docs_to_arrow_schema(arrow_dataset.schema, column_descriptions),
                 properties=properties,
                 partition_fields=[
                     (spec.source_column, spec.get_transform(), spec.partition_field)
