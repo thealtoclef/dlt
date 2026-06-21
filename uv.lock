@@ -2440,6 +2440,7 @@ bigquery = [
     { name = "db-dtypes" },
     { name = "gcsfs" },
     { name = "google-cloud-bigquery" },
+    { name = "google-cloud-bigquery-storage" },
     { name = "grpcio" },
     { name = "pyarrow" },
 ]
@@ -2491,6 +2492,7 @@ gcp = [
     { name = "db-dtypes" },
     { name = "gcsfs" },
     { name = "google-cloud-bigquery" },
+    { name = "google-cloud-bigquery-storage" },
     { name = "grpcio" },
 ]
 gs = [
@@ -2756,6 +2758,8 @@ requires-dist = [
     { name = "giturlparse", specifier = ">=0.10.0" },
     { name = "google-cloud-bigquery", marker = "extra == 'bigquery'", specifier = ">=2.26.0" },
     { name = "google-cloud-bigquery", marker = "extra == 'gcp'", specifier = ">=2.26.0" },
+    { name = "google-cloud-bigquery-storage", marker = "extra == 'bigquery'", specifier = ">=2.32.0" },
+    { name = "google-cloud-bigquery-storage", marker = "extra == 'gcp'", specifier = ">=2.32.0" },
     { name = "grpcio", marker = "extra == 'bigquery'", specifier = ">=1.50.0" },
     { name = "grpcio", marker = "extra == 'gcp'", specifier = ">=1.50.0" },
     { name = "huggingface-hub", marker = "extra == 'hf'", specifier = ">=1.4.1" },

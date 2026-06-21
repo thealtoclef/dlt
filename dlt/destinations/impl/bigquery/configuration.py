@@ -39,6 +39,8 @@ class BigQueryClientConfiguration(DestinationClientDwhWithStagingConfiguration):
     enable_atomic_replace: bool = False
     """Replace `truncate-and-insert` tables with a single metadata-preserving WRITE_TRUNCATE_DATA
     load job. Requires a GCS filesystem staging destination."""
+    storage_write_max_request_bytes: int = 10 * 1024 * 1024
+    """Maximum bytes per AppendRows request to BigQuery Storage Write API"""
 
     __config_gen_annotations__: ClassVar[List[str]] = ["location"]
 
