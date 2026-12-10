@@ -225,6 +225,29 @@ dbml = [
     "pydbml"
 ]
 
+# bundled sources of the fork (dlt-core)
+pg_replication = [
+    "psycopg2-binary>=2.9.1",
+    "connectorx>=0.4.6",
+    "pyarrow>=16.0.0",
+]
+mysql_replication = [
+    "mysql-replication==1.0.17",
+    # DDL statements of the binlog, for the schema history. Not `sqlglot[c]`: the compiled
+    # build breaks expression builders that dlt uses (`uuid_expr_for_dialect`)
+    "sqlglot>=30.39.0",
+    "cryptography",
+    "plpygis",
+    "connectorx>=0.4.6",
+    "pyarrow>=16.0.0",
+]
+# snapshots need ConnectorX built with the Spanner source (thealtoclef/connector-x)
+spanner_replication = [
+    "google-cloud-spanner",
+    "connectorx>=0.4.6",
+    "pyarrow>=16.0.0",
+]
+
 [project.urls]
 Homepage = "https://github.com/dlt-hub"
 Repository = "https://github.com/dlt-hub/dlt"
