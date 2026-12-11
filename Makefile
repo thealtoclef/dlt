@@ -317,7 +317,8 @@ install-pipeline-full:
 		--extra parquet \
 		--extra deltalake \
 		--extra pyiceberg \
-		--extra sql_database
+		--extra sql_database \
+		--extra data-quality
 
 TEST_FULL_PATHS = \
 	tests/extract \
@@ -325,7 +326,8 @@ TEST_FULL_PATHS = \
 	tests/libs \
 	tests/destinations \
 	tests/dataset \
-	tests/sources
+	tests/sources \
+	tests/helpers/test_data_quality.py
 
 test-pipeline-full:
 	$(call RUN_XDIST_SAFE_SPLIT,$(TEST_FULL_PATHS))

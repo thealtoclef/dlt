@@ -5,6 +5,7 @@ from typing import Any, Dict, List
 import pytest
 
 import dlt
+from dlt.common.schema.typing import TTableReferenceInline
 from dlt.common.utils import uniq_id
 from dlt.destinations.adapters import doris_adapter
 from dlt.destinations.impl.doris.doris import DorisClient, DorisStagingReplaceJob
@@ -341,3 +342,52 @@ def test_ibis_window_without_order(destination_config: DestinationTestConfigurat
         [{"id": 1, "copies": 2}, {"id": 1, "copies": 2}, {"id": 2, "copies": 1}], key=str
     )
     assert sorted(r["rn"] for r in numbered.to_pyarrow().to_pylist()) == [0, 0, 1]
+
+
+@pytest.mark.parametrize(
+    "destination_config",
+    destinations_configs(default_sql_configs=True, subset=["doris"]),
+    ids=lambda x: x.name,
+)
+def test_validate_data_quality(destination_config: DestinationTestConfiguration) -> None:
+    pytest.importorskip("pointblank")
+    from dlt.helpers.data_quality import read_validations, steps, validate
+
+    pipeline = destination_config.setup_pipeline(f"doris_dq_{uniq_id()}", dev_mode=True)
+    orders = [
+        {"id": 1, "customer_id": 1, "status": "paid"},
+        {"id": 2, "customer_id": 7, "status": "lost"},
+        {"id": 2, "customer_id": 1, "status": None},
+    ]
+    assert_load_info(
+        pipeline.run([{"id": 1}], table_name="customers", **destination_config.run_kwargs)
+    )
+    references: List[TTableReferenceInline] = [
+        {"columns": ["customer_id"], "referenced_table": "customers", "referenced_columns": ["id"]}
+    ]
+    orders_resource = dlt.resource(orders, name="orders", references=references)
+    assert_load_info(pipeline.run(orders_resource, **destination_config.run_kwargs))
+    info = validate(
+        pipeline,
+        tables={
+            "orders": (
+                steps.rows_distinct(columns_subset=["id"])
+                .col_vals_not_null(columns="status")
+                .col_vals_in_set(columns="status", set=["paid", "new"])
+                .col_vals_in_table(columns="customer_id", ref_table="customers", ref_column="id")
+            )
+        },
+    )
+    assert [(r["assertion_type"], r["n_failed"]) for r in info.results] == [
+        ("rows_distinct", 2),
+        ("col_vals_not_null", 1),
+        ("col_vals_in_set", 2),
+        ("col_vals_in_table", 1),
+    ]
+    assert len(read_validations(pipeline.dataset()).fetchall()) == 4
+
+    # the derived reference step runs as a semi join in the destination
+    info = validate(pipeline, include_schema_hints=True)
+    assert [(r["step_name"], r["n_failed"]) for r in info.results] == [
+        ("customer_id__references", 1)
+    ]

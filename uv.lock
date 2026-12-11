@@ -337,8 +337,7 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jinja2" },
     { name = "jsonschema" },
-    { name = "narwhals", version = "1.41.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "narwhals", version = "2.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "narwhals" },
     { name = "packaging" },
     { name = "typing-extensions" },
 ]
@@ -1652,6 +1651,15 @@ wheels = [
 ]
 
 [[package]]
+name = "commonmark"
+version = "0.9.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/3e/e4/0800832e530c88a8f80cb9e486879ea74257062dfe03a38c1ad535c2860e/commonmark-0.9.2.tar.gz", hash = "sha256:194d693e0c1ac49e83c26455bdeeb2483235e6280313c58b11d0b71c19f58ed1", size = 97077, upload-time = "2026-05-28T20:42:32.03Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a0/5f/8258106ce24cfcb92134de904905a3118574a8b205c2a135301751797ec3/commonmark-0.9.2-py2.py3-none-any.whl", hash = "sha256:cc7dfaea4557c79e32ce1ad36727185ea8cfe9c7e797cf79297c5cdffe6c7f5a", size = 51416, upload-time = "2026-05-28T20:42:31.04Z" },
+]
+
+[[package]]
 name = "configupdater"
 version = "3.2"
 source = { registry = "https://pypi.org/simple" }
@@ -2457,6 +2465,12 @@ clickhouse = [
     { name = "pyarrow" },
     { name = "s3fs" },
 ]
+data-quality = [
+    { name = "ibis-framework" },
+    { name = "pointblank" },
+    { name = "pyarrow" },
+    { name = "pyarrow-hotfix" },
+]
 databricks = [
     { name = "databricks-sdk" },
     { name = "databricks-sql-connector" },
@@ -2792,6 +2806,7 @@ requires-dist = [
     { name = "grpcio", marker = "extra == 'gcp'", specifier = ">=1.50.0" },
     { name = "huggingface-hub", marker = "extra == 'hf'", specifier = ">=1.4.1" },
     { name = "humanize", specifier = ">=4.4.0" },
+    { name = "ibis-framework", marker = "extra == 'data-quality'", specifier = ">=12.0.0" },
     { name = "ibis-framework", marker = "extra == 'lance'", specifier = ">=12.0.0" },
     { name = "ibis-framework", marker = "extra == 'lancedb'", specifier = ">=12.0.0" },
     { name = "jsonpath-ng", specifier = ">=1.8.0" },
@@ -2811,6 +2826,7 @@ requires-dist = [
     { name = "pipdeptree", marker = "extra == 'cli'", specifier = ">=2.9.3,<2.10" },
     { name = "plpygis", marker = "extra == 'mysql-replication'" },
     { name = "pluggy", specifier = ">=1.3.0" },
+    { name = "pointblank", marker = "extra == 'data-quality'", specifier = ">=1.3.0,<2" },
     { name = "polars", marker = "extra == 'polars'", specifier = ">=1.0.0" },
     { name = "psycopg2-binary", marker = "extra == 'pg-replication'", specifier = ">=2.9.1" },
     { name = "psycopg2-binary", marker = "extra == 'postgis'", specifier = ">=2.9.1" },
@@ -2819,6 +2835,7 @@ requires-dist = [
     { name = "pyarrow", marker = "extra == 'athena'", specifier = ">=16.0.0" },
     { name = "pyarrow", marker = "extra == 'bigquery'", specifier = ">=16.0.0" },
     { name = "pyarrow", marker = "extra == 'clickhouse'", specifier = ">=16.0.0" },
+    { name = "pyarrow", marker = "extra == 'data-quality'", specifier = ">=16.0.0" },
     { name = "pyarrow", marker = "extra == 'deltalake'", specifier = ">=16.0.0" },
     { name = "pyarrow", marker = "extra == 'doris'", specifier = ">=16.0.0" },
     { name = "pyarrow", marker = "extra == 'dremio'", specifier = ">=16.0.0" },
@@ -2834,6 +2851,7 @@ requires-dist = [
     { name = "pyarrow", marker = "extra == 'pyiceberg'", specifier = ">=16.0.0" },
     { name = "pyarrow", marker = "extra == 'spanner-replication'", specifier = ">=16.0.0" },
     { name = "pyarrow", marker = "extra == 'synapse'", specifier = ">=16.0.0" },
+    { name = "pyarrow-hotfix", marker = "extra == 'data-quality'", specifier = ">=0.4" },
     { name = "pyathena", marker = "extra == 'athena'", specifier = ">=2.9.6" },
     { name = "pydbml", marker = "extra == 'dbml'" },
     { name = "pyiceberg", marker = "extra == 'pyiceberg'", specifier = ">=0.10.0" },
@@ -2872,7 +2890,7 @@ requires-dist = [
     { name = "weaviate-client", marker = "extra == 'weaviate'", specifier = ">=4.0.0,<5.0.0" },
     { name = "win-precise-time", marker = "python_full_version < '3.13' and os_name == 'nt'", specifier = ">=1.4.2" },
 ]
-provides-extras = ["hub", "gcp", "bigquery", "postgres", "redshift", "parquet", "polars", "duckdb", "ducklake", "filesystem", "s3", "gs", "az", "hf", "sftp", "http", "snowflake", "motherduck", "cli", "athena", "weaviate", "mssql", "synapse", "fabric", "oracle", "qdrant", "databricks", "clickhouse", "doris", "dremio", "lancedb", "lance", "deltalake", "sql-database", "sqlalchemy", "pyiceberg", "postgis", "dbml", "pg-replication", "mysql-replication", "spanner-replication"]
+provides-extras = ["hub", "gcp", "bigquery", "postgres", "redshift", "parquet", "polars", "duckdb", "ducklake", "filesystem", "s3", "gs", "az", "hf", "sftp", "http", "snowflake", "motherduck", "cli", "athena", "weaviate", "mssql", "synapse", "fabric", "oracle", "qdrant", "databricks", "clickhouse", "doris", "dremio", "lancedb", "lance", "data-quality", "deltalake", "sql-database", "sqlalchemy", "pyiceberg", "postgis", "dbml", "pg-replication", "mysql-replication", "spanner-replication"]
 
 [package.metadata.requires-dev]
 adbc = [
@@ -4165,6 +4183,21 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/f8/b3/3ac91e9be6b761a4b30d66ff165e54439dcd48b83f4e20d644867215f6ca/graphviz-0.21.tar.gz", hash = "sha256:20743e7183be82aaaa8ad6c93f8893c923bd6658a04c32ee115edb3c8a835f78", size = 200434, upload-time = "2025-06-15T09:35:05.824Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/91/4c/e0ce1ef95d4000ebc1c11801f9b944fa5910ecc15b5e351865763d8657f8/graphviz-0.21-py3-none-any.whl", hash = "sha256:54f33de9f4f911d7e84e4191749cac8cc5653f815b06738c54db9a15ab8b1e42", size = 47300, upload-time = "2025-06-15T09:35:04.433Z" },
+]
+
+[[package]]
+name = "great-tables"
+version = "1.3.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "babel" },
+    { name = "multimark" },
+    { name = "narwhals" },
+    { name = "nokap" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b5/b9/b05ac445994c1ed8ad8771cf28c039a3a225a1743de27e6c18aefc309d38/great_tables-1.3.0.tar.gz", hash = "sha256:0856735b241a2aa926f34f435e6153f079d1788915765cdeddde50f3e56d7cd0", size = 21940721, upload-time = "2026-12-08T18:49:35.536Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9a/d1/a6c2e2e22830596e6981901956663fe9c0912a9b3f1db74b0d30f4eac36b/great_tables-1.3.0-py3-none-any.whl", hash = "sha256:0f1bd20d25980d8a551ade30bec879d8824ef555efbc4584968cabb14c0b2b83", size = 2470441, upload-time = "2026-12-08T18:49:33.52Z" },
 ]
 
 [[package]]
@@ -5694,7 +5727,7 @@ dependencies = [
     { name = "itsdangerous" },
     { name = "jedi" },
     { name = "markdown" },
-    { name = "narwhals", version = "1.41.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "narwhals" },
     { name = "packaging" },
     { name = "psutil" },
     { name = "pygments" },
@@ -5733,7 +5766,7 @@ dependencies = [
     { name = "loro" },
     { name = "markdown" },
     { name = "msgspec" },
-    { name = "narwhals", version = "2.17.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "narwhals" },
     { name = "packaging" },
     { name = "psutil" },
     { name = "pygments" },
@@ -6486,6 +6519,27 @@ wheels = [
 ]
 
 [[package]]
+name = "multimark"
+version = "0.6.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "cffi", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14'" },
+    { name = "cffi", version = "2.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14'" },
+    { name = "click" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/1f/97/20936c2085431ad3a230f604b606b01a964a7479e65f0d8374ee89887875/multimark-0.6.0.tar.gz", hash = "sha256:0b5fcc35d9375f8932cb2b948a2fb81578daa423f5f708b910d0c8355c333611", size = 1554598, upload-time = "2026-12-10T22:31:38.233Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/34/1e/ddb9c82bad3fe8384f9c5cf264ca3facf3e052fa7d31260968a4b0950695/multimark-0.6.0-cp39-abi3-macosx_10_9_x86_64.whl", hash = "sha256:ccc3c25a8764007b9841c713cbcb05f14e8a96fafbd245f6ad160ca32b64e1f7", size = 159640, upload-time = "2026-12-10T22:31:30.133Z" },
+    { url = "https://files.pythonhosted.org/packages/f7/7d/2f25245d25c40a4c7b684e2e2d894c6f1974f97e05250ed3043080d00f32/multimark-0.6.0-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:0cdb612ed6f0878d209cb8af8eab44d0efbc1e8125bef7c19ec618d20c17d4a2", size = 154774, upload-time = "2026-12-10T22:31:31.409Z" },
+    { url = "https://files.pythonhosted.org/packages/03/b7/0a3751ab7a6c56fff348bdd08d00dec99c705bb411d1202dc1969a9b97de/multimark-0.6.0-cp39-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:c2493526e1ffa699097397d6b69dd7e3e15ffe1a8aa5c880916bc6f59a766b5b", size = 511950, upload-time = "2026-12-10T22:31:32.544Z" },
+    { url = "https://files.pythonhosted.org/packages/05/9e/4560fb9b67f8aea3906f67eb999822c4bf6d61349a9435b9110c57ad8d59/multimark-0.6.0-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:f33a02889ad5ccd5032af38798a9c1b6f3a6cc048e6a449bacfc8454cc8cdb67", size = 517382, upload-time = "2026-12-10T22:31:33.645Z" },
+    { url = "https://files.pythonhosted.org/packages/09/ec/223a07ba748884f2520ea326db1aa2c4700b13a2b252b0517427c68d664e/multimark-0.6.0-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:ddd6baa721cd10aa27dac01d3a159bd41864292b50eb05c38540adbe45ac046c", size = 515022, upload-time = "2026-12-10T22:31:34.896Z" },
+    { url = "https://files.pythonhosted.org/packages/e1/8d/eead07e44a88e115b926d01bae76393ffe393238110bdfbd81eb88f72c73/multimark-0.6.0-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:f2786646455a6177484c491d6a7a3e72b657eec14559c9cb32e06a2c5eccfcc2", size = 520970, upload-time = "2026-12-10T22:31:36.201Z" },
+    { url = "https://files.pythonhosted.org/packages/5e/cc/83091bb59ae913f7a3cb7c5f820780d906bc995536650da32793697292f6/multimark-0.6.0-cp39-abi3-pyemscripten_2026_0_wasm32.whl", hash = "sha256:bf4f5b245000342c100c5bd1abab6d3f1cb7e1bc8a5ae8360e71e6cc622f441d", size = 121808, upload-time = "2026-12-10T22:31:55.922Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/ed/eeae3a10fed2c391f8e8b945ac9319faf1f6aac6747a1b8d3a6f30b9e597/multimark-0.6.0-cp39-abi3-win_amd64.whl", hash = "sha256:8510beb7728a680fb7a0949eb5ae868cee114342aad8f62752cd12f56a911533", size = 149882, upload-time = "2026-12-10T22:31:37.231Z" },
+]
+
+[[package]]
 name = "multiprocess"
 version = "0.70.18"
 source = { registry = "https://pypi.org/simple" }
@@ -6614,31 +6668,8 @@ wheels = [
 
 [[package]]
 name = "narwhals"
-version = "1.41.0"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "python_full_version < '3.11' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten'",
-    "python_full_version < '3.11' and (platform_python_implementation == 'PyPy' or sys_platform == 'emscripten')",
-]
-sdist = { url = "https://files.pythonhosted.org/packages/32/fc/7b9a3689911662be59889b1b0b40e17d5dba6f98080994d86ca1f3154d41/narwhals-1.41.0.tar.gz", hash = "sha256:0ab2e5a1757a19b071e37ca74b53b0b5426789321d68939738337dfddea629b5", size = 488446, upload-time = "2025-05-26T12:46:07.43Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/c9/e0/ade8619846645461c012498f02b93a659e50f07d9d9a6ffefdf5ea2c02a0/narwhals-1.41.0-py3-none-any.whl", hash = "sha256:d958336b40952e4c4b7aeef259a7074851da0800cf902186a58f2faeff97be02", size = 357968, upload-time = "2025-05-26T12:46:05.207Z" },
-]
-
-[[package]]
-name = "narwhals"
 version = "2.17.0"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "python_full_version >= '3.14' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten'",
-    "python_full_version >= '3.14' and (platform_python_implementation == 'PyPy' or sys_platform == 'emscripten')",
-    "python_full_version == '3.13.*' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten'",
-    "python_full_version == '3.13.*' and (platform_python_implementation == 'PyPy' or sys_platform == 'emscripten')",
-    "python_full_version == '3.12.*' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten'",
-    "python_full_version == '3.12.*' and (platform_python_implementation == 'PyPy' or sys_platform == 'emscripten')",
-    "python_full_version == '3.11.*' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten'",
-    "python_full_version == '3.11.*' and (platform_python_implementation == 'PyPy' or sys_platform == 'emscripten')",
-]
 sdist = { url = "https://files.pythonhosted.org/packages/75/59/81d0f4cad21484083466f278e6b392addd9f4205b48d45b5c8771670ebf8/narwhals-2.17.0.tar.gz", hash = "sha256:ebd5bc95bcfa2f8e89a8ac09e2765a63055162837208e67b42d6eeb6651d5e67", size = 620306, upload-time = "2026-02-23T09:44:34.142Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/4b/27/20770bd6bf8fbe1e16f848ba21da9df061f38d2e6483952c29d2bb5d1d8b/narwhals-2.17.0-py3-none-any.whl", hash = "sha256:2ac5307b7c2b275a7d66eeda906b8605e3d7a760951e188dcfff86e8ebe083dd", size = 444897, upload-time = "2026-02-23T09:44:32.006Z" },
@@ -6698,6 +6729,19 @@ resolution-markers = [
 sdist = { url = "https://files.pythonhosted.org/packages/6c/4f/ccdb8ad3a38e583f214547fd2f7ff1fc160c43a75af88e6aec213404b96a/networkx-3.5.tar.gz", hash = "sha256:d4c6f9cf81f52d69230866796b82afbccdec3db7ae4fbd1b65ea750feed50037", size = 2471065, upload-time = "2025-05-29T11:35:07.804Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/eb/8d/776adee7bbf76365fdd7f2552710282c79a4ead5d2a46408c9043a2b70ba/networkx-3.5-py3-none-any.whl", hash = "sha256:0030d386a9a06dee3565298b4a734b68589749a544acbb6c412dc9e2489ec6ec", size = 2034406, upload-time = "2025-05-29T11:35:04.961Z" },
+]
+
+[[package]]
+name = "nokap"
+version = "0.2.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "click" },
+    { name = "websockets" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e6/3b/775132d25cd3d3dc1590f702a298ffc5291e381ef92c38086d081a977861/nokap-0.2.0.tar.gz", hash = "sha256:c98bff7129981e86268f7b32f6371a3805924f686035a0d035227b3d194a7227", size = 110378, upload-time = "2026-11-17T00:58:57.127Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/98/3e/ae0533a425082d646f238a4f06995f178aaf80b1927fffb081f29b9877af/nokap-0.2.0-py3-none-any.whl", hash = "sha256:c5e7fa89c2c4c8f68b75261f3d49eadb0c63526dad04925adcd7aa3621036c19", size = 48580, upload-time = "2026-11-17T00:58:56.13Z" },
 ]
 
 [[package]]
@@ -7747,6 +7791,27 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/f9/e2/3e91f31a7d2b083fe6ef3fa267035b518369d9511ffab804f839851d2779/pluggy-1.6.0.tar.gz", hash = "sha256:7dcc130b76258d33b90f61b658791dede3486c3e6bfb003ee5c9bfb396dd22f3", size = 69412, upload-time = "2025-05-15T12:30:07.975Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/54/20/4d324d65cc6d9205fabedc306948156824eb9f0ee1633355a8f7ec5c66bf/pluggy-1.6.0-py3-none-any.whl", hash = "sha256:e920276dd6813095e9377c0bc5566d94c932c33b27a3e3945d8389c374dd4746", size = 20538, upload-time = "2025-05-15T12:30:06.134Z" },
+]
+
+[[package]]
+name = "pointblank"
+version = "1.3.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "click" },
+    { name = "commonmark" },
+    { name = "great-tables" },
+    { name = "importlib-metadata" },
+    { name = "narwhals" },
+    { name = "pyyaml" },
+    { name = "requests", version = "2.32.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or python_full_version >= '3.13'" },
+    { name = "requests", version = "2.34.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and python_full_version < '3.13'" },
+    { name = "rich" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/07/55/ca226bd19b2b745552c4d04497764791b4f8deec4f6404288dae6795058f/pointblank-1.3.0.tar.gz", hash = "sha256:8e685e29a34d2976baa1f79f4ae593329fd5b38fb1a2d93aba02593b110ffac4", size = 57493537, upload-time = "2026-11-12T02:02:54.413Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/99/df/c011d62e0bfb5354669353879980f7583f1bb2698d075dfe53ed5fa85c9b/pointblank-1.3.0-py3-none-any.whl", hash = "sha256:7d5dff5632b4d32f7d0664c089849e2d688456c1627705b18e2ee3a1639a7c13", size = 20039006, upload-time = "2026-11-12T02:02:50.832Z" },
 ]
 
 [[package]]
