@@ -176,6 +176,7 @@ const sidebars = {
             "dlt-ecosystem/verified-sources/airtable",
             "dlt-ecosystem/verified-sources/amazon_kinesis",
             "dlt-ecosystem/verified-sources/asana",
+            "dlt-ecosystem/verified-sources/bigquery",
             "dlt-ecosystem/verified-sources/chess",
             "dlt-ecosystem/verified-sources/facebook_ads",
             "dlt-ecosystem/verified-sources/freshdesk",
