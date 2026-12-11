@@ -384,6 +384,7 @@ const sidebars = {
           id: "general-usage/data-quality-lifecycle",
           label: "Overview",
         },
+        "general-usage/data-quality-checks",
         "general-usage/dataset-access/data-quality-dashboard",
       ],
     },
