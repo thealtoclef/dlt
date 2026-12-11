@@ -1,7 +1,8 @@
 import pytest
+import ibis
 import ibis.backends.sql.compilers as sc
 
-from dlt.helpers.ibis import _get_ibis_to_sqlglot_compiler
+from dlt.helpers.ibis import DorisCompiler, _get_ibis_to_sqlglot_compiler
 
 
 @pytest.mark.parametrize(
@@ -11,7 +12,7 @@ from dlt.helpers.ibis import _get_ibis_to_sqlglot_compiler
         ("bigquery", sc.BigQueryCompiler),
         ("clickhouse", sc.ClickHouseCompiler),
         ("databricks", sc.DatabricksCompiler),
-        ("doris", sc.DuckDBCompiler),  # default value
+        ("doris", DorisCompiler),
         ("drill", sc.DuckDBCompiler),  # default value
         ("druid", sc.DruidCompiler),
         ("duckdb", sc.DuckDBCompiler),
@@ -39,3 +40,13 @@ from dlt.helpers.ibis import _get_ibis_to_sqlglot_compiler
 def test_get_ibis_to_sqlglot_compiler(dialect, expected_compiler) -> None:
     compiler = _get_ibis_to_sqlglot_compiler(dialect)
     assert isinstance(compiler, expected_compiler)
+
+
+def test_doris_compiler_window_without_order() -> None:
+    t = ibis.table({"id": "int64"}, name="items")
+    compiler = DorisCompiler()
+    unordered = compiler.to_sqlglot(t.mutate(n=t.count().over(group_by="id"))).sql("mysql")
+    assert "ORDER BY NULL" not in unordered
+    assert "ROWS BETWEEN" not in unordered
+    ordered = compiler.to_sqlglot(t.mutate(n=t.count().over(group_by="id", order_by="id")))
+    assert "ORDER BY" in ordered.sql("mysql")

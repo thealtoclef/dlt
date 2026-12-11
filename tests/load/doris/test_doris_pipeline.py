@@ -270,3 +270,26 @@ def test_upsert_with_partition_in_key(destination_config: DestinationTestConfigu
         pipeline, f"SELECT id, v FROM {pipeline.sql_client().make_qualified_table_name('events')}"
     )
     assert rows == [(1, "b")]
+
+
+@pytest.mark.parametrize(
+    "destination_config",
+    destinations_configs(default_sql_configs=True, subset=["doris"]),
+    ids=lambda x: x.name,
+)
+def test_ibis_window_without_order(destination_config: DestinationTestConfiguration) -> None:
+    """Windows over a partition compile without a frame, which Doris rejects without ORDER BY."""
+    ibis = pytest.importorskip("ibis")
+    pipeline = destination_config.setup_pipeline(f"doris_ibis_{uniq_id()}", dev_mode=True)
+    assert_load_info(
+        pipeline.run(
+            [{"id": 1}, {"id": 1}, {"id": 2}], table_name="items", **destination_config.run_kwargs
+        )
+    )
+    items = pipeline.dataset().table("items").to_ibis()
+    copies = items.mutate(copies=items.count().over(group_by="id"))
+    numbered = items.mutate(rn=ibis.row_number().over(group_by="id"))
+    assert sorted(copies.select("id", "copies").to_pyarrow().to_pylist(), key=str) == sorted(
+        [{"id": 1, "copies": 2}, {"id": 1, "copies": 2}, {"id": 2, "copies": 1}], key=str
+    )
+    assert sorted(r["rn"] for r in numbered.to_pyarrow().to_pylist()) == [0, 0, 1]
