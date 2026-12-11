@@ -238,6 +238,22 @@ pipeline = dlt.pipeline("orders_to_doris", destination="doris", dataset_name="ma
 pipeline.run(orders)
 ```
 
+## Reverse ETL of dbt models
+
+[Reverse ETL of dbt models](../transformations/dbt/dbt-reverse-etl.md) copies dbt models to Doris.
+Its `adapter_args` are the arguments of `doris_adapter`:
+
+```yaml
+reverse_etl:
+  - destination: doris
+    write_disposition: {disposition: merge, strategy: upsert}
+    primary_key: [order_id]
+    adapter_args:
+      table_model: unique
+      auto_partition: [created_at, day]
+      buckets: auto
+```
+
 ## Data access
 
 `pipeline.dataset()` reads Doris with SQL and with ibis. The ibis `mysql` backend runs on a
@@ -250,7 +266,8 @@ pipeline.run(orders)
   created with `append` and later switched to `merge`. Drop such a table or load it again with
   `replace`.
 * The replace strategy comes from the destination configuration, ie.
-  `destination.doris.replace_strategy="staging-optimized"`.
+  `destination.doris.replace_strategy="staging-optimized"`. Reverse ETL of dbt models sets it
+  itself.
 * Staged loads need an S3 compatible bucket that the Doris backends can reach. The `staging_use_https`
   option of the destination switches the endpoint to `http`, ie. for MinIO.
 

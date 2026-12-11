@@ -370,6 +370,7 @@ const sidebars = {
             { type: "doc", id: "dlt-ecosystem/transformations/python", label: "Python" },
             { type: "doc", id: "dlt-ecosystem/transformations/sql", label: "SQL" },
             { type: "doc", id: "dlt-ecosystem/transformations/dbt/dbt", label: "dbt" },
+            { type: "doc", id: "dlt-ecosystem/transformations/dbt/dbt-reverse-etl", label: "Reverse ETL of dbt models" },
             { type: "link", href: "https://sqlmesh.readthedocs.io/en/stable/integrations/dlt/", label: "SQLMesh" },
           ],
         },

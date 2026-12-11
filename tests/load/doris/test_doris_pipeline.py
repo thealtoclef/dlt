@@ -7,11 +7,17 @@ import pytest
 import dlt
 from dlt.common.utils import uniq_id
 from dlt.destinations.adapters import doris_adapter
-from dlt.destinations.impl.doris.doris import DorisClient
+from dlt.destinations.impl.doris.doris import DorisClient, DorisStagingReplaceJob
 from dlt.destinations.impl.doris.stream_load import (
     StreamLoader,
     StreamLoadTerminalException,
     make_label,
+)
+from dlt.extract import DltResource
+from dlt.helpers.dbt.reverse_etl import (
+    ReverseEtlJob,
+    ReverseEtlSpec,
+    run_reverse_etl_job,
 )
 
 from tests.load.utils import DestinationTestConfiguration, destinations_configs
@@ -142,6 +148,48 @@ def test_stream_load_label_is_idempotent(
         finally:
             loader.close()
     assert load_table_counts(pipeline, "items") == {"items": 2}
+
+
+@pytest.mark.parametrize(
+    "destination_config",
+    destinations_configs(default_sql_configs=True, subset=["doris"]),
+    ids=lambda x: x.name,
+)
+def test_reverse_etl_job_atomic_replace(
+    destination_config: DestinationTestConfiguration,
+    mocker: Any,
+) -> None:
+    """Runs a dbt reverse etl job that replaces a UNIQUE table with `INSERT OVERWRITE`."""
+    os.environ["DESTINATION__REPLACE_STRATEGY"] = "staging-optimized"
+    replace_spy = mocker.spy(DorisStagingReplaceJob, "generate_sql")
+    pipeline = destination_config.setup_pipeline(f"doris_retl_{uniq_id()}", dev_mode=True)
+    job = ReverseEtlJob(
+        model_name="orders",
+        unique_id="model.shop.orders",
+        database="proj",
+        schema="marts",
+        identifier="orders",
+        materialized="table",
+        spec=ReverseEtlSpec(
+            destination="doris",
+            primary_key=["id"],
+            adapter_args={"table_model": "unique"},
+        ),
+    )
+    rows: List[Dict[str, Any]] = [{"id": i} for i in range(10)]
+
+    def read_rows(job: ReverseEtlJob, row_filter: Any, incremental: Any) -> DltResource:
+        return dlt.resource(list(rows), name="rows")
+
+    assert_load_info(run_reverse_etl_job(job, pipeline=pipeline, reader=read_rows))
+    assert load_table_counts(pipeline, "orders") == {"orders": 10}
+    assert replace_spy.call_count == 1
+    assert "UNIQUE KEY(`id`)" in get_create_table(pipeline, "orders")
+
+    rows = rows[:6]
+    assert_load_info(run_reverse_etl_job(job, pipeline=pipeline, reader=read_rows))
+    assert load_table_counts(pipeline, "orders") == {"orders": 6}
+    assert replace_spy.call_count == 2
 
 
 @pytest.mark.parametrize(
