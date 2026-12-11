@@ -515,6 +515,7 @@ def destinations_configs(
                 "synapse",
                 "dremio",
                 "clickhouse",
+                "doris",
                 "sqlalchemy",
                 "ducklake",
                 "fabric",
@@ -593,6 +594,13 @@ def destinations_configs(
             DestinationTestConfiguration(
                 destination_type="clickhouse", file_format="jsonl", supports_dbt=False
             )
+        ]
+
+        destination_configs += [
+            DestinationTestConfiguration(destination_type="doris", supports_dbt=False),
+            DestinationTestConfiguration(
+                destination_type="doris", file_format="jsonl", supports_dbt=False
+            ),
         ]
 
         destination_configs += [

@@ -79,7 +79,7 @@ def _get_ibis_to_sqlglot_compiler(dialect: TSqlGlotDialect) -> SQLGlotCompiler:
         compiler = sc.DuckDBCompiler()
     elif dialect == "fabric":
         compiler = sc.MSSQLCompiler()
-    elif dialect == "mysql":
+    elif dialect in ("mysql", "doris"):
         compiler = sc.MySQLCompiler()
     elif dialect == "oracle":
         compiler = sc.OracleCompiler()
