@@ -1,4 +1,4 @@
-from typing import cast, Sequence
+from typing import Optional, Sequence, cast
 
 from dlt.common.exceptions import MissingDependencyException, ValueErrorWithKnownValues
 from dlt.common.destination import TDestinationReferenceArg, Destination
@@ -13,6 +13,7 @@ try:
     from ibis import BaseBackend, Expr, Table  # noqa: I251
     import ibis.backends.sql.compilers as sc
     from ibis.backends.sql.compilers.base import SQLGlotCompiler
+    from ibis.backends.sql.rewrites import rewrite_empty_order_by_window
 except ImportError:
     raise MissingDependencyException("dlt ibis helpers", ["ibis-framework"])
 
@@ -63,6 +64,21 @@ def create_unbound_ibis_table(schema: Schema, dataset_name: str, table_name: str
     return unbound_table
 
 
+class DorisCompiler(sc.MySQLCompiler):
+    """MySQL compiler without the `ORDER BY NULL` window frames that Doris rejects."""
+
+    __slots__ = ()
+
+    rewrites = tuple(r for r in sc.MySQLCompiler.rewrites if r is not rewrite_empty_order_by_window)
+
+    @staticmethod
+    def _minimize_spec(op: object, spec: sge.WindowSpec) -> Optional[sge.WindowSpec]:
+        # a frame is valid only with ORDER BY, without it the window is the whole partition
+        if not getattr(op, "order_by", None):
+            return None
+        return sc.MySQLCompiler._minimize_spec(op, spec)  # type: ignore[no-any-return]
+
+
 def _get_ibis_to_sqlglot_compiler(dialect: TSqlGlotDialect) -> SQLGlotCompiler:
     """Get the compiler for a given dialect."""
     if dialect == "athena":
@@ -79,8 +95,10 @@ def _get_ibis_to_sqlglot_compiler(dialect: TSqlGlotDialect) -> SQLGlotCompiler:
         compiler = sc.DuckDBCompiler()
     elif dialect == "fabric":
         compiler = sc.MSSQLCompiler()
-    elif dialect in ("mysql", "doris"):
+    elif dialect == "mysql":
         compiler = sc.MySQLCompiler()
+    elif dialect == "doris":
+        compiler = DorisCompiler()
     elif dialect == "oracle":
         compiler = sc.OracleCompiler()
     elif dialect == "postgres":
