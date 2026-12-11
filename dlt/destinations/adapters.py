@@ -7,6 +7,7 @@ from dlt.destinations.impl.lancedb.lancedb_adapter import lancedb_adapter
 from dlt.destinations.impl.bigquery.bigquery_adapter import bigquery_adapter, bigquery_partition
 from dlt.destinations.impl.synapse.synapse_adapter import synapse_adapter
 from dlt.destinations.impl.clickhouse.clickhouse_adapter import clickhouse_adapter
+from dlt.destinations.impl.doris.doris_adapter import doris_adapter
 from dlt.destinations.impl.athena.athena_adapter import athena_adapter, athena_partition
 from dlt.destinations.impl.postgres.postgres_adapter import postgres_adapter
 from dlt.destinations.impl.databricks.databricks_adapter import databricks_adapter
@@ -21,6 +22,7 @@ __all__ = [
     "bigquery_partition",
     "synapse_adapter",
     "clickhouse_adapter",
+    "doris_adapter",
     "athena_adapter",
     "athena_partition",
     "postgres_adapter",

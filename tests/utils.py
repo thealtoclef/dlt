@@ -154,6 +154,7 @@ IMPLEMENTED_DESTINATIONS = {
     "synapse",
     "databricks",
     "clickhouse",
+    "doris",
     "dremio",
     "sqlalchemy",
     "ducklake",

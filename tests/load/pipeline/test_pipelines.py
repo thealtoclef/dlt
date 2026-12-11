@@ -779,6 +779,8 @@ def test_parquet_loading(destination_config: DestinationTestConfiguration) -> No
     ids=lambda x: x.name,
 )
 def test_dataset_name_change(destination_config: DestinationTestConfiguration) -> None:
+    if destination_config.destination_type == "doris":
+        pytest.skip("doris database names must start with a letter")
     destination_config.setup()
     # standard name
     ds_1_name = "iteration" + uniq_id()

@@ -151,12 +151,12 @@ def test_load_arrow_item(
             if "binary" in record:
                 record["binary"] = record["binary"].hex()
 
-    if destination_config.destination_type == "clickhouse":
+    if destination_config.destination_type in ("clickhouse", "doris"):
         for record in records:
-            # Clickhouse needs base64 string for jsonl
+            # binary is stored as text: base64 from jsonl, decoded from parquet
             if "binary" in record and destination_config.file_format == "jsonl":
                 record["binary"] = base64.b64encode(record["binary"]).decode("ascii")
-            if "binary" in record and destination_config.file_format == "parquet":
+            elif "binary" in record and destination_config.file_format in ("parquet", None):
                 record["binary"] = record["binary"].decode("ascii")
 
     expected = sorted([list(r.values()) for r in records])
