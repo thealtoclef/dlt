@@ -1,0 +1,15 @@
+services:
+  doris:
+    # FE and BE in one container, for tests only
+    image: yagagagaga/doris-standalone:4.1.0
+    container_name: dlt_test_doris
+    restart: on-failure
+    ports:
+      - "9030:9030"
+      - "8030:8030"
+      - "8040:8040"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8040/api/health && curl -sf http://localhost:8030/api/bootstrap"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
