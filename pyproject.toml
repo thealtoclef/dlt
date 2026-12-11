@@ -185,6 +185,10 @@ clickhouse = [
     "adlfs>=2024.7.0",
     "pyarrow>=16.0.0",
 ]
+doris = [
+    "pymysql>=1.1.0,<2",
+    "pyarrow>=16.0.0",
+]
 dremio = [
     "pyarrow>=16.0.0",
 ]
@@ -560,6 +564,7 @@ module = [
     "zerobus.*",
     # TODO: py.typed dropped in 1.x, restoration tracked in https://github.com/ClickHouse/clickhouse-connect/issues/692
     "clickhouse_connect.*",
+    "pymysql.*",
 ]
 ignore_missing_imports = true
 

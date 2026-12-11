@@ -1139,6 +1139,37 @@ class SqlMergeFollowupJob(SqlFollowupJob):
         return sql
 
     @classmethod
+    def gen_upsert_nested_merge_sql(
+        cls,
+        table_name: str,
+        staging_source: str,
+        row_key_column: str,
+        column_names: Sequence[str],
+        insert_only: bool = False,
+        changed_cond: Optional[str] = None,
+    ) -> List[str]:
+        """Generate MERGE statement that upserts (or only inserts) a nested table by row key.
+
+        Override for backends without MERGE.
+        """
+        if insert_only:
+            update_str = ""
+        else:
+            update_when = (
+                "WHEN MATCHED" if changed_cond is None else f"WHEN MATCHED AND ({changed_cond})"
+            )
+            update_str = ", ".join([c + " = " + "s." + c for c in column_names])
+            update_str = f"{update_when} THEN UPDATE SET {update_str}"
+        col_str = ", ".join(["{alias}" + c for c in column_names])
+        return [f"""
+            MERGE INTO {table_name} d USING {staging_source} s
+            ON d.{row_key_column} = s.{row_key_column}
+            {update_str}
+            WHEN NOT MATCHED
+                THEN INSERT ({col_str.format(alias="")}) VALUES ({col_str.format(alias="s.")});
+        """]
+
+    @classmethod
     def _gen_delete_absent_sql(
         cls,
         table_chain: Sequence[PreparedTableSchema],
@@ -1330,28 +1361,21 @@ class SqlMergeFollowupJob(SqlFollowupJob):
                         f" ({filtered_root_keys}))"
                     )
                 table_column_names = list(map(escape_column_id, table["columns"]))
-                if insert_only:
-                    update_str = ""
-                else:
-                    nested_changed_cond = (
-                        cls.gen_changed_cond(table, escape_column_id) if skip_unchanged else None
+                nested_changed_cond = (
+                    cls.gen_changed_cond(table, escape_column_id)
+                    if skip_unchanged and not insert_only
+                    else None
+                )
+                sql.extend(
+                    cls.gen_upsert_nested_merge_sql(
+                        table_name,
+                        nested_staging_source,
+                        nested_row_key_column,
+                        table_column_names,
+                        insert_only=insert_only,
+                        changed_cond=nested_changed_cond,
                     )
-                    update_when = (
-                        "WHEN MATCHED"
-                        if nested_changed_cond is None
-                        else f"WHEN MATCHED AND ({nested_changed_cond})"
-                    )
-                    update_str = ", ".join([c + " = " + "s." + c for c in table_column_names])
-                    update_str = f"{update_when} THEN UPDATE SET {update_str}"
-                col_str = ", ".join(["{alias}" + c for c in table_column_names])
-
-                sql.append(f"""
-                    MERGE INTO {table_name} d USING {nested_staging_source} s
-                    ON d.{nested_row_key_column} = s.{nested_row_key_column}
-                    {update_str}
-                    WHEN NOT MATCHED
-                        THEN INSERT ({col_str.format(alias="")}) VALUES ({col_str.format(alias="s.")});
-                """)
+                )
 
                 if not insert_only:
                     # delete records for elements no longer in the list. Nested row keys derive from

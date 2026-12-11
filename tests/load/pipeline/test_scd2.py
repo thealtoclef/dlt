@@ -1258,6 +1258,8 @@ def test_scd2_validity_column_position(
     positions with the destination table. We use an append-then-scd2 switch
     to produce a table where _dlt_valid_from/_dlt_valid_to are at the end.
     """
+    if destination_config.destination_type == "doris":
+        pytest.skip("doris updates only UNIQUE KEY tables, an appended table is DUPLICATE KEY")
     p = destination_config.setup_pipeline("test_scd2_col_order", dev_mode=True)
 
     # step 1: create table with append (no validity columns)

@@ -16,7 +16,7 @@ from typing import (
 )
 
 import dlt
-import pymysql  # type: ignore[import-untyped]
+import pymysql
 from dlt.common.pendulum import pendulum
 from dlt.common import logger
 from dlt.common.configuration.specs.config_section_context import ConfigSectionContext

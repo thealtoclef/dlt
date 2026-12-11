@@ -72,10 +72,12 @@ def test_switch_from_merge(destination_config: DestinationTestConfiguration):
         **destination_config.run_kwargs,
     )
     assert_load_info(info)
+    # doris merge tables are UNIQUE KEY tables, so appended root rows replace rows by key
+    appended_items = 100 if destination_config.destination_type == "doris" else 200
     assert_table_counts(
         pipeline,
         {
-            "items": 200 if destination_config.supports_merge else 300,
+            "items": appended_items if destination_config.supports_merge else 300,
             "items__sub_items": 200 if destination_config.supports_merge else 300,
         },
     )

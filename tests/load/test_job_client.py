@@ -543,6 +543,9 @@ def test_get_storage_table_with_all_types(
                 continue
         if client.config.destination_type == "dremio" and c["data_type"] == "json":
             continue
+        # Doris has no binary or time type for internal tables, both are stored as text
+        if client.config.destination_type == "doris" and c["data_type"] in ("binary", "time"):
+            continue
         # duckdb_engine reflects JSON columns as VARCHAR
         if client.config.destination_name == "sqlalchemy_duckdb" and c["data_type"] == "json":
             continue
