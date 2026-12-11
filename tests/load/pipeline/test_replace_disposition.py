@@ -421,6 +421,11 @@ def test_replace_sql_queries(
 
         destination_spy = mocker.spy(ClickHouseStagingReplaceJob, "generate_sql")
 
+    elif dest_type == "doris":
+        from dlt.destinations.impl.doris.doris import DorisStagingReplaceJob
+
+        destination_spy = mocker.spy(DorisStagingReplaceJob, "generate_sql")
+
     pipeline = destination_config.setup_pipeline(
         f"insert_from_staging_test_{uniq_id()}", dev_mode=True
     )
@@ -452,7 +457,7 @@ def test_replace_sql_queries(
             )
 
     elif replace_strategy == "staging-optimized":
-        if dest_type in ["postgres", "mssql", "clickhouse"]:
+        if dest_type in ["postgres", "mssql", "clickhouse", "doris"]:
             assert destination_spy.call_count == 1
         else:
             assert clone_sql_generator_spy.call_count == 1

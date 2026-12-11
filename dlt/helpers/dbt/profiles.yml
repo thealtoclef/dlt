@@ -273,3 +273,14 @@ clickhouse:
       connect_timeout: "{{ env_var('DLT__CREDENTIALS__CONNECT_TIMEOUT') | as_number }}"
       send_receive_timeout: "{{ env_var('DLT__CREDENTIALS__SEND_RECEIVE_TIMEOUT') | as_number }}"
       secure: "{{ env_var('DLT__CREDENTIALS__SECURE') == '1' | as_bool }}"
+
+doris:
+  target: analytics
+  outputs:
+    analytics:
+      type: doris
+      host: "{{ env_var('DLT__CREDENTIALS__HOST') }}"
+      port: "{{ env_var('DLT__CREDENTIALS__PORT', 9030) | as_number }}"
+      username: "{{ env_var('DLT__CREDENTIALS__USERNAME') }}"
+      password: "{{ env_var('DLT__CREDENTIALS__PASSWORD', '') }}"
+      schema: "{{ var('destination_dataset_name', var('source_dataset_name')) }}"

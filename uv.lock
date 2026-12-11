@@ -2469,6 +2469,10 @@ deltalake = [
     { name = "deltalake" },
     { name = "pyarrow" },
 ]
+doris = [
+    { name = "pyarrow" },
+    { name = "pymysql" },
+]
 dremio = [
     { name = "pyarrow" },
 ]
@@ -2816,6 +2820,7 @@ requires-dist = [
     { name = "pyarrow", marker = "extra == 'bigquery'", specifier = ">=16.0.0" },
     { name = "pyarrow", marker = "extra == 'clickhouse'", specifier = ">=16.0.0" },
     { name = "pyarrow", marker = "extra == 'deltalake'", specifier = ">=16.0.0" },
+    { name = "pyarrow", marker = "extra == 'doris'", specifier = ">=16.0.0" },
     { name = "pyarrow", marker = "extra == 'dremio'", specifier = ">=16.0.0" },
     { name = "pyarrow", marker = "extra == 'ducklake'", specifier = ">=16.0.0" },
     { name = "pyarrow", marker = "extra == 'fabric'", specifier = ">=16.0.0" },
@@ -2834,6 +2839,7 @@ requires-dist = [
     { name = "pyiceberg", marker = "extra == 'pyiceberg'", specifier = ">=0.10.0" },
     { name = "pyiceberg-core", marker = "extra == 'pyiceberg'", specifier = ">=0.6.0" },
     { name = "pylance", marker = "extra == 'lance'", specifier = ">=6.0.1,<15" },
+    { name = "pymysql", marker = "extra == 'doris'", specifier = ">=1.1.0,<2" },
     { name = "pyodbc", marker = "extra == 'fabric'", specifier = ">=4.0.39" },
     { name = "pyodbc", marker = "extra == 'mssql'", specifier = ">=4.0.39" },
     { name = "pyodbc", marker = "extra == 'synapse'", specifier = ">=4.0.39" },
@@ -2866,7 +2872,7 @@ requires-dist = [
     { name = "weaviate-client", marker = "extra == 'weaviate'", specifier = ">=4.0.0,<5.0.0" },
     { name = "win-precise-time", marker = "python_full_version < '3.13' and os_name == 'nt'", specifier = ">=1.4.2" },
 ]
-provides-extras = ["hub", "gcp", "bigquery", "postgres", "redshift", "parquet", "polars", "duckdb", "ducklake", "filesystem", "s3", "gs", "az", "hf", "sftp", "http", "snowflake", "motherduck", "cli", "athena", "weaviate", "mssql", "synapse", "fabric", "oracle", "qdrant", "databricks", "clickhouse", "dremio", "lancedb", "lance", "deltalake", "sql-database", "sqlalchemy", "pyiceberg", "postgis", "dbml", "pg-replication", "mysql-replication", "spanner-replication"]
+provides-extras = ["hub", "gcp", "bigquery", "postgres", "redshift", "parquet", "polars", "duckdb", "ducklake", "filesystem", "s3", "gs", "az", "hf", "sftp", "http", "snowflake", "motherduck", "cli", "athena", "weaviate", "mssql", "synapse", "fabric", "oracle", "qdrant", "databricks", "clickhouse", "doris", "dremio", "lancedb", "lance", "deltalake", "sql-database", "sqlalchemy", "pyiceberg", "postgis", "dbml", "pg-replication", "mysql-replication", "spanner-replication"]
 
 [package.metadata.requires-dev]
 adbc = [
