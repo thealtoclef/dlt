@@ -884,6 +884,10 @@ def test_merge_source_compound_keys_and_changes(
         > {"primary_key": True, "data_type": "bigint", "nullable": False}.items()
     )
 
+    if destination_config.destination_type == "doris":
+        # merge tables are doris `UNIQUE KEY` tables, so appends to them are upserts
+        return
+
     # append load_issues resource
     info = p.run(github().load_issues, write_disposition="append", **destination_config.run_kwargs)
     assert_load_info(info)
