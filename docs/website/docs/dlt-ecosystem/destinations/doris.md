@@ -218,6 +218,26 @@ aws_secret_access_key = "<HMAC secret>"
 endpoint_url = "https://storage.googleapis.com"
 ```
 
+## Copy BigQuery tables
+
+The [BigQuery source](../verified-sources/bigquery.md) reads BigQuery tables with the Storage Read
+API and yields arrow tables. Combined with Doris it copies BigQuery tables to Doris:
+
+```py
+import dlt
+from dlt.sources.bigquery import bigquery_table
+from dlt.destinations.adapters import doris_adapter
+
+orders = bigquery_table(
+    table="project.marts.orders",
+    incremental=dlt.sources.incremental("updated_at"),
+).with_name("orders")
+doris_adapter(orders, table_model="unique", key_columns=["order_id"])
+
+pipeline = dlt.pipeline("orders_to_doris", destination="doris", dataset_name="marts")
+pipeline.run(orders)
+```
+
 ## Data access
 
 `pipeline.dataset()` reads Doris with SQL and with ibis. The ibis `mysql` backend runs on a
