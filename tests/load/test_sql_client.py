@@ -1004,6 +1004,14 @@ def prepare_temp_table(
     elif client.config.destination_type == "clickhouse":
         ddl_suffix = "ENGINE = MergeTree() ORDER BY col"
         qualified_table_name = client.sql_client.make_qualified_table_name(table_name)
+    elif client.config.destination_type == "doris":
+        coltype = "DECIMAL(38, 9)"
+        properties = {"enable_duplicate_without_keys_by_default": "true"}
+        properties.update(client.config.get_table_properties())  # type: ignore[attr-defined]
+        ddl_suffix = "DISTRIBUTED BY RANDOM BUCKETS 1 PROPERTIES (%s)" % ", ".join(
+            f'"{k}" = "{v}"' for k, v in properties.items()
+        )
+        qualified_table_name = client.sql_client.make_qualified_table_name(table_name)
     else:
         qualified_table_name = client.sql_client.make_qualified_table_name(table_name)
     client.sql_client.execute_sql(

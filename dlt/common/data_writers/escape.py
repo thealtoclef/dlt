@@ -276,6 +276,45 @@ def escape_clickhouse_identifier(v: str) -> str:
     return "`" + v.replace("`", "``").replace("\\", "\\\\") + "`"
 
 
+def escape_doris_identifier(v: str) -> str:
+    return "`" + v.replace("`", "``") + "`"
+
+
+# doris (like mysql) treats backslash as an escape character in string literals
+DORIS_ESCAPE_DICT = {
+    "'": "\\'",
+    "\\": "\\\\",
+    "\n": "\\n",
+    "\r": "\\r",
+    "\t": "\\t",
+    "\x00": "\\0",
+}
+DORIS_ESCAPE_RE = _make_sql_escape_re(DORIS_ESCAPE_DICT)
+
+
+def escape_doris_literal(v: Any) -> Any:
+    if isinstance(v, str):
+        return _escape_extended(
+            v, prefix="'", escape_dict=DORIS_ESCAPE_DICT, escape_re=DORIS_ESCAPE_RE
+        )
+    if isinstance(v, bool):
+        return "TRUE" if v else "FALSE"
+    if isinstance(v, datetime):
+        return format_doris_datetime_literal(v)
+    if isinstance(v, (date, time)):
+        return f"'{v.isoformat()}'"
+    if isinstance(v, (list, dict)):
+        return escape_doris_literal(json.dumps(v))
+    if isinstance(v, bytes):
+        return escape_doris_literal(v.decode("utf-8", errors="backslashreplace"))
+    return "NULL" if v is None else str(v)
+
+
+def format_doris_datetime_literal(v: datetime, precision: int = 6, no_tz: bool = False) -> str:
+    """Returns a naive UTC literal, Doris `DATETIME` holds no timezone. `no_tz` is always on."""
+    return format_datetime_literal(v, precision, no_tz=True)
+
+
 # https://cloud.google.com/bigquery/docs/reference/standard-sql/lexical#string_and_bytes_literals
 BIGQUERY_ESCAPE_DICT = {
     "'": "\\'",
