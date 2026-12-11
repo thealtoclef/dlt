@@ -515,6 +515,7 @@ def destinations_configs(
                 "synapse",
                 "dremio",
                 "clickhouse",
+                "doris",
                 "sqlalchemy",
                 "ducklake",
                 "fabric",
@@ -600,6 +601,13 @@ def destinations_configs(
                 file_format="jsonl",
                 extra_info="database-mode",
                 env_vars={"DESTINATION__CLICKHOUSE__DATASET_MODE": "database"},
+            ),
+        ]
+
+        destination_configs += [
+            DestinationTestConfiguration(destination_type="doris", supports_dbt=False),
+            DestinationTestConfiguration(
+                destination_type="doris", file_format="jsonl", supports_dbt=False
             ),
         ]
 
