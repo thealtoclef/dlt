@@ -2513,6 +2513,10 @@ gcp = [
     { name = "google-cloud-bigquery-storage" },
     { name = "grpcio" },
 ]
+github = [
+    { name = "pyjwt", version = "2.13.0", source = { registry = "https://pypi.org/simple" }, extra = ["crypto"], marker = "python_full_version < '3.11'" },
+    { name = "pyjwt", version = "2.15.1", source = { registry = "https://pypi.org/simple" }, extra = ["crypto"], marker = "python_full_version >= '3.11'" },
+]
 gs = [
     { name = "gcsfs" },
 ]
@@ -2775,7 +2779,7 @@ requires-dist = [
     { name = "connectorx", marker = "extra == 'spanner-replication'", specifier = ">=0.4.6" },
     { name = "cron-descriptor", marker = "extra == 'cli'", specifier = ">=1.2.32" },
     { name = "croniter", specifier = ">=6.0.0" },
-    { name = "cryptography", marker = "extra == 'mysql-replication'" },
+    { name = "cryptography", marker = "extra == 'mysql-replication'", specifier = ">=41.0" },
     { name = "databricks-sdk", marker = "extra == 'databricks'", specifier = ">=0.38.0" },
     { name = "databricks-sql-connector", marker = "python_full_version >= '3.13' and extra == 'databricks'", specifier = ">=3.6.0" },
     { name = "databricks-sql-connector", marker = "python_full_version < '3.13' and extra == 'databricks'", specifier = ">=2.9.3" },
@@ -2799,9 +2803,9 @@ requires-dist = [
     { name = "giturlparse", specifier = ">=0.10.0" },
     { name = "google-cloud-bigquery", marker = "extra == 'bigquery'", specifier = ">=2.26.0" },
     { name = "google-cloud-bigquery", marker = "extra == 'gcp'", specifier = ">=2.26.0" },
-    { name = "google-cloud-bigquery-storage", marker = "extra == 'bigquery'", specifier = ">=2.32.0" },
-    { name = "google-cloud-bigquery-storage", marker = "extra == 'gcp'", specifier = ">=2.32.0" },
-    { name = "google-cloud-spanner", marker = "extra == 'spanner-replication'" },
+    { name = "google-cloud-bigquery-storage", marker = "extra == 'bigquery'", specifier = ">=2.32" },
+    { name = "google-cloud-bigquery-storage", marker = "extra == 'gcp'", specifier = ">=2.32" },
+    { name = "google-cloud-spanner", marker = "extra == 'spanner-replication'", specifier = ">=3.70" },
     { name = "grpcio", marker = "extra == 'bigquery'", specifier = ">=1.50.0" },
     { name = "grpcio", marker = "extra == 'gcp'", specifier = ">=1.50.0" },
     { name = "huggingface-hub", marker = "extra == 'hf'", specifier = ">=1.4.1" },
@@ -2813,7 +2817,7 @@ requires-dist = [
     { name = "lancedb", marker = "extra == 'lance'", specifier = ">=0.33.0" },
     { name = "lancedb", marker = "extra == 'lancedb'", specifier = ">=0.22.0" },
     { name = "markdown-it-py", specifier = ">=2.2.0" },
-    { name = "mysql-replication", marker = "extra == 'mysql-replication'", specifier = "==1.0.17" },
+    { name = "mysql-replication", marker = "extra == 'mysql-replication'", specifier = ">=1.0" },
     { name = "oracledb", marker = "extra == 'oracle'", specifier = ">=3.4.1" },
     { name = "orjson", marker = "platform_python_implementation != 'PyPy' and sys_platform != 'emscripten'", specifier = ">=3.6.7,!=3.9.11,!=3.9.12,!=3.9.13,!=3.9.14,!=3.10.1,<4" },
     { name = "orjson", marker = "platform_python_implementation != 'PyPy' and sys_platform != 'emscripten'", specifier = ">=3.10.1" },
@@ -2824,11 +2828,11 @@ requires-dist = [
     { name = "pendulum", specifier = ">=3.0.0" },
     { name = "pip", marker = "extra == 'cli'", specifier = ">=23.0.0" },
     { name = "pipdeptree", marker = "extra == 'cli'", specifier = ">=2.9.3,<2.10" },
-    { name = "plpygis", marker = "extra == 'mysql-replication'" },
+    { name = "plpygis", marker = "extra == 'mysql-replication'", specifier = ">=0.6" },
     { name = "pluggy", specifier = ">=1.3.0" },
-    { name = "pointblank", marker = "extra == 'data-quality'", specifier = ">=1.3.0,<2" },
+    { name = "pointblank", marker = "extra == 'data-quality'", specifier = ">=1.3,<2" },
     { name = "polars", marker = "extra == 'polars'", specifier = ">=1.0.0" },
-    { name = "psycopg2-binary", marker = "extra == 'pg-replication'", specifier = ">=2.9.1" },
+    { name = "psycopg2-binary", marker = "extra == 'pg-replication'", specifier = ">=2.9" },
     { name = "psycopg2-binary", marker = "extra == 'postgis'", specifier = ">=2.9.1" },
     { name = "psycopg2-binary", marker = "extra == 'postgres'", specifier = ">=2.9.1" },
     { name = "psycopg2-binary", marker = "extra == 'redshift'", specifier = ">=2.9.1" },
@@ -2854,10 +2858,11 @@ requires-dist = [
     { name = "pyarrow-hotfix", marker = "extra == 'data-quality'", specifier = ">=0.4" },
     { name = "pyathena", marker = "extra == 'athena'", specifier = ">=2.9.6" },
     { name = "pydbml", marker = "extra == 'dbml'" },
-    { name = "pyiceberg", marker = "extra == 'pyiceberg'", specifier = ">=0.10.0" },
+    { name = "pyiceberg", marker = "extra == 'pyiceberg'", specifier = ">=0.10" },
     { name = "pyiceberg-core", marker = "extra == 'pyiceberg'", specifier = ">=0.6.0" },
+    { name = "pyjwt", extras = ["crypto"], marker = "extra == 'github'", specifier = ">=2.13" },
     { name = "pylance", marker = "extra == 'lance'", specifier = ">=6.0.1,<15" },
-    { name = "pymysql", marker = "extra == 'doris'", specifier = ">=1.1.0,<2" },
+    { name = "pymysql", marker = "extra == 'doris'", specifier = ">=1.1,<2" },
     { name = "pyodbc", marker = "extra == 'fabric'", specifier = ">=4.0.39" },
     { name = "pyodbc", marker = "extra == 'mssql'", specifier = ">=4.0.39" },
     { name = "pyodbc", marker = "extra == 'synapse'", specifier = ">=4.0.39" },
@@ -2882,7 +2887,7 @@ requires-dist = [
     { name = "sqlalchemy", marker = "extra == 'sql-database'", specifier = ">=1.4" },
     { name = "sqlalchemy", marker = "extra == 'sqlalchemy'", specifier = ">=1.4" },
     { name = "sqlglot", specifier = ">=26.32.0" },
-    { name = "sqlglot", marker = "extra == 'mysql-replication'", specifier = ">=30.39.0" },
+    { name = "sqlglot", marker = "extra == 'mysql-replication'", specifier = ">=30.22" },
     { name = "tenacity", specifier = ">=8.0.2" },
     { name = "tomlkit", specifier = ">=0.11.3" },
     { name = "typing-extensions", specifier = ">=4.8.0" },
@@ -2890,7 +2895,7 @@ requires-dist = [
     { name = "weaviate-client", marker = "extra == 'weaviate'", specifier = ">=4.0.0,<5.0.0" },
     { name = "win-precise-time", marker = "python_full_version < '3.13' and os_name == 'nt'", specifier = ">=1.4.2" },
 ]
-provides-extras = ["hub", "gcp", "bigquery", "postgres", "redshift", "parquet", "polars", "duckdb", "ducklake", "filesystem", "s3", "gs", "az", "hf", "sftp", "http", "snowflake", "motherduck", "cli", "athena", "weaviate", "mssql", "synapse", "fabric", "oracle", "qdrant", "databricks", "clickhouse", "doris", "dremio", "lancedb", "lance", "data-quality", "deltalake", "sql-database", "sqlalchemy", "pyiceberg", "postgis", "dbml", "pg-replication", "mysql-replication", "spanner-replication"]
+provides-extras = ["hub", "gcp", "bigquery", "postgres", "redshift", "parquet", "polars", "duckdb", "ducklake", "filesystem", "s3", "gs", "az", "hf", "sftp", "http", "snowflake", "motherduck", "cli", "athena", "weaviate", "mssql", "synapse", "fabric", "oracle", "qdrant", "databricks", "clickhouse", "doris", "dremio", "lancedb", "lance", "data-quality", "deltalake", "sql-database", "sqlalchemy", "pyiceberg", "postgis", "dbml", "pg-replication", "mysql-replication", "github", "spanner-replication"]
 
 [package.metadata.requires-dev]
 adbc = [
