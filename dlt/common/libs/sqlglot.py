@@ -892,10 +892,12 @@ def uuid_expr_for_dialect(dialect: TSqlGlotDialect, load_id: str) -> sge.Express
         return sge.func("generateUUIDv4")
     # NOTE: UUID in Athena creates a native UUID data type
     # which needs to be typecasted
+    # NOTE: `sge.Uuid` rather than `sge.func("UUID")`: sqlglot's compiled build (`sqlglot[c]`)
+    # fails on `func` with no arguments
     elif dialect == "athena":
-        return sge.Cast(this=sge.func("UUID"), to=sge.DataType.build("VARCHAR"))
+        return sge.Cast(this=sge.Uuid(), to=sge.DataType.build("VARCHAR"))
     else:
-        return sge.func("UUID")
+        return sge.Uuid()
 
 
 def get_select_column_names(
