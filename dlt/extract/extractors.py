@@ -577,9 +577,9 @@ class ArrowExtractor(Extractor):
                 if override_warn:
                     logger.warning(
                         f"In resource: {resource.name}, when merging arrow schema with dlt schema,"
-                        " several column hints were different. dlt schema hints were kept and arrow"
-                        " schema and data were unmodified. It is up to destination to coerce the"
-                        " differences when loading. Change log level to INFO for more details."
+                        " several column hints differed from the Arrow schema. dlt schema hints"
+                        " were kept. Any remaining type differences must be handled by the"
+                        " destination. Change log level to INFO for more details."
                     )
                 utils.merge_columns(arrow_table["columns"], computed_table["columns"])
                 arrow_tables[computed_table["name"]] = arrow_table

@@ -258,6 +258,19 @@ def test_uuid_to_string_handles_sliced_array() -> None:
     assert result.to_pylist() == expected
 
 
+def test_uuid_to_string_handles_head_slice() -> None:
+    """A head slice keeps offset 0 but its data buffer still holds the rows past its end."""
+    uuids: List[Any] = [uuid4(), None, uuid4(), uuid4()]
+    fsb = pa.array([u.bytes if u is not None else None for u in uuids], type=pa.binary(16))
+
+    sliced = fsb.slice(0, 2)
+    assert sliced.offset == 0
+
+    result = uuid_to_string(sliced)
+
+    assert result.to_pylist() == [str(uuids[0]), None]
+
+
 def test_convert_uuid_is_string() -> None:
     """convert_array_to_arrow yields a string array for UUID columns regardless of pyarrow version."""
     column_name = "uuid_col"

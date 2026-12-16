@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Dict, List, Any, Optional
 from datetime import timezone, datetime, timedelta  # noqa: I251
 from zoneinfo import ZoneInfo
@@ -16,6 +17,7 @@ from dlt.common.libs.pyarrow import (
     add_constant_column,
     add_dlt_load_id_column,
     InvalidTimezoneException,
+    ArrowDecimalConversionException,
 )
 from dlt.common.destination.configuration import ParquetFormatConfiguration
 
@@ -839,3 +841,114 @@ def test_normalize_preserves_null_columns_metadata(use_record_batch: bool) -> No
     assert b"dlt.null_columns" in result.schema.metadata
     stored_names = json.loadb(result.schema.metadata[b"dlt.null_columns"])
     assert stored_names == ["n1"]
+
+
+@pytest.mark.parametrize("item_type", ["table", "batch"])
+def test_normalize_canonical_extension_types_to_storage(item_type: str) -> None:
+    uid = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+    item = pa.table(
+        {
+            "doc": pa.array(['{"a": 1}', None], type=pa.json_()),
+            "uid": pa.array([bytes.fromhex(uid.replace("-", "")), None], type=pa.uuid()),
+            "span": pa.array(
+                ["[1,5)", None], type=pa.opaque(pa.string(), "range", "example.source")
+            ),
+        }
+    )
+    if item_type == "batch":
+        item = item.to_batches()[0]
+    else:
+        # one chunk per row, so each chunk of a chunked extension column is converted
+        item = pa.concat_tables([item.slice(0, 1), item.slice(1)])
+        assert item.column("uid").num_chunks == 2
+    columns = [
+        new_column("doc", "json", nullable=True),
+        new_column("uid", "text", nullable=True),
+        new_column("span", "text", nullable=True),
+    ]
+
+    result = _normalize(item, columns)
+
+    assert result.schema.field("doc").type == pa.string()
+    assert result.schema.field("uid").type == pa.string()
+    assert result.schema.field("span").type == pa.string()
+    assert result.to_pydict() == {
+        "doc": ['{"a": 1}', None],
+        "uid": [uid, None],
+        "span": ["[1,5)", None],
+    }
+
+
+@pytest.mark.parametrize("item_type", ["table", "batch"])
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        pa.string(),
+        pa.large_string(),
+        pa.string_view(),
+        pa.opaque(pa.string(), "numeric(50,8)", "example.source"),
+        pa.opaque(pa.large_string(), "fixed_point", "another.source"),
+    ],
+    ids=["utf8", "large-utf8", "utf8-view", "opaque-utf8", "opaque-large-utf8"],
+)
+def test_normalize_arrow_strings_with_decimal_hint(item_type: str, dtype: pa.DataType) -> None:
+    item = pa.table(
+        {
+            "amount": pa.array(["-1234.50", "0", None, "99999999.99", "0.01"], type=dtype),
+            "units": pa.array(["-7", "0", None, "123456789012345678", "1"], type=dtype),
+        }
+    )
+    if item_type == "batch":
+        item = item.to_batches()[0]
+    else:
+        item = pa.concat_tables([item.slice(0, 2), item.slice(2)])
+        assert item.column("amount").num_chunks == 2
+    columns = [
+        new_column("amount", "decimal", precision=10, scale=2),
+        new_column("units", "decimal", precision=40, scale=0),
+    ]
+
+    result = _normalize(item, columns)
+
+    assert result.schema.field("amount").type == pa.decimal128(10, 2)
+    assert result.schema.field("units").type == pa.decimal256(40, 0)
+    # parsed from text, never through a float
+    assert result.to_pydict() == {
+        "amount": [
+            Decimal("-1234.50"),
+            Decimal("0.00"),
+            None,
+            Decimal("99999999.99"),
+            Decimal("0.01"),
+        ],
+        "units": [Decimal("-7"), Decimal("0"), None, Decimal("123456789012345678"), Decimal("1")],
+    }
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["NaN", "Infinity", "-Infinity", "1.234", "123456789.12"],
+    ids=["nan", "infinity", "negative-infinity", "fractional-digits", "overflow"],
+)
+def test_normalize_arrow_string_value_not_fitting_decimal_hint(value: str) -> None:
+    item = pa.table({"amount": ["1.00", None, value]})
+
+    with pytest.raises(ArrowDecimalConversionException) as exc_info:
+        _normalize(item, [new_column("amount", "decimal", precision=10, scale=2)])
+
+    assert exc_info.value.column_name == "amount"
+    assert exc_info.value.value == value
+    msg = str(exc_info.value)
+    assert f"`{value}`" in msg
+    assert "decimal128(10, 2)" in msg
+    assert 'columns={"amount": {"data_type": "text"}}' in msg
+
+
+def test_normalize_opaque_numeric_hinted_text_keeps_text() -> None:
+    dtype = pa.opaque(pa.string(), "numeric(10,2)", "example.source")
+    item = pa.table({"amount": pa.array(["NaN", "-1.50", None], type=dtype)})
+
+    result = _normalize(item, [new_column("amount", "text", nullable=True)])
+
+    assert result.schema.field("amount").type == pa.string()
+    assert result.to_pydict() == {"amount": ["NaN", "-1.50", None]}

@@ -53,6 +53,7 @@ TAnyArrowItem = Union[pyarrow.Table, pyarrow.RecordBatch]
 
 ARROW_DECIMAL_MAX_PRECISION = 76
 ARROW_UUID_EXTENSION_NAME = "arrow.uuid"
+ARROW_JSON_EXTENSION_NAME = "arrow.json"
 
 TArrowPromoteOptions = Literal["default", "permissive"]
 """How `pyarrow.unify_schemas` reconciles types that differ between schemas."""
@@ -114,6 +115,19 @@ class UnsupportedArrowTypeException(DltException):
     def table_name(self, value: str) -> None:
         self._table_name = value
         self._update_message()
+
+
+class ArrowDecimalConversionException(DltException):
+    """Raised when an Arrow string cannot be converted exactly to the hinted decimal type."""
+
+    def __init__(self, column_name: str, value: str, decimal_type: pyarrow.DataType) -> None:
+        self.column_name = column_name
+        self.value = value
+        self.decimal_type = decimal_type
+        super().__init__(
+            f"Column `{column_name}` holds value `{value}` that does not fit `{decimal_type}`. To"
+            f' keep the column as text, set `columns={{"{column_name}": {{"data_type": "text"}}}}`'
+        )
 
 
 class IncompatibleArrowFilesException(DltException, TerminalException):
@@ -343,9 +357,19 @@ def get_pyarrow_int(precision: Optional[int]) -> Any:
     return pyarrow.int64()
 
 
+def _is_arrow_string(dtype: pyarrow.DataType) -> bool:
+    return bool(
+        pyarrow.types.is_string(dtype)
+        or pyarrow.types.is_large_string(dtype)
+        or pyarrow.types.is_string_view(dtype)
+    )
+
+
 def get_column_type_from_py_arrow(dtype: pyarrow.DataType) -> TColumnType:
     """Returns (data_type, precision, scale) tuple from pyarrow.DataType"""
-    if pyarrow.types.is_string(dtype) or pyarrow.types.is_large_string(dtype):
+    if isinstance(dtype, pyarrow.BaseExtensionType):
+        return _get_column_type_from_extension(dtype)
+    if _is_arrow_string(dtype):
         return dict(data_type="text")
     elif pyarrow.types.is_floating(dtype):
         return dict(data_type="double")
@@ -384,6 +408,56 @@ def get_column_type_from_py_arrow(dtype: pyarrow.DataType) -> TColumnType:
         return {}  # incomplete column, no data_type
     else:
         raise UnsupportedArrowTypeException(arrow_type=dtype)
+
+
+def _get_column_type_from_extension(dtype: pyarrow.BaseExtensionType) -> TColumnType:
+    """Maps Arrow's canonical `arrow.json` to `json` and `arrow.uuid` to `text`. Any other extension type,
+    `arrow.opaque` included, is read as its storage type, as the Arrow spec asks of readers that do not
+    know an extension.
+    """
+    if dtype.extension_name == ARROW_JSON_EXTENSION_NAME:
+        return dict(data_type="json")
+    if dtype.extension_name == ARROW_UUID_EXTENSION_NAME:
+        return dict(data_type="text")
+    return get_column_type_from_py_arrow(dtype.storage_type)
+
+
+def _cast_arrow_string_to_decimal(
+    column_name: str,
+    arrow_column: Union[pyarrow.Array, pyarrow.ChunkedArray],
+    decimal_type: pyarrow.DataType,
+) -> Union[pyarrow.Array, pyarrow.ChunkedArray]:
+    """Casts UTF-8 values exactly, naming the column and value if a value does not fit."""
+    # Older Arrow versions have no direct string-view to decimal cast.
+    if pyarrow.types.is_string_view(arrow_column.type):
+        arrow_column = arrow_column.cast(pyarrow.string())
+    try:
+        return arrow_column.cast(decimal_type, safe=True)
+    except pyarrow.ArrowInvalid as ex:
+        for value in arrow_column:
+            try:
+                value.cast(decimal_type, safe=True)
+            except pyarrow.ArrowInvalid:
+                raise ArrowDecimalConversionException(
+                    column_name, value.as_py(), decimal_type
+                ) from ex
+        raise
+
+
+def _extension_column_to_plain(
+    arrow_type: pyarrow.BaseExtensionType, arrow_column: Union[pyarrow.Array, pyarrow.ChunkedArray]
+) -> Union[pyarrow.Array, pyarrow.ChunkedArray]:
+    """Writes `arrow.uuid` as canonical text and other extensions as their storage type."""
+    is_uuid = arrow_type.extension_name == ARROW_UUID_EXTENSION_NAME
+    if isinstance(arrow_column, pyarrow.ChunkedArray):
+        if is_uuid:
+            return pyarrow.chunked_array(
+                [uuid_to_string(chunk) for chunk in arrow_column.chunks], type=pyarrow.string()
+            )
+        return pyarrow.chunked_array(
+            [chunk.storage for chunk in arrow_column.chunks], type=arrow_type.storage_type
+        )
+    return uuid_to_string(arrow_column) if is_uuid else arrow_column.storage
 
 
 def py_arrow_to_table_schema_columns(schema: pyarrow.Schema) -> TTableSchemaColumns:
@@ -684,9 +758,10 @@ def should_normalize_py_arrow_item_column(
     tz: str = None,
     caps: DestinationCapabilitiesContext = None,
 ) -> bool:
-    # Only handle timestamp columns
+    if isinstance(arrow_type, pyarrow.BaseExtensionType):
+        return True
     if not pyarrow.types.is_timestamp(arrow_type):
-        return False
+        return column.get("data_type") == "decimal" and _is_arrow_string(arrow_type)
     tz = tz or get_context_timezone_name()
 
     # normalize if tz different
@@ -695,26 +770,27 @@ def should_normalize_py_arrow_item_column(
 
 def normalize_py_arrow_item_column(
     column: TColumnSchema,
-    arrow_type: pyarrow.Field,
-    arrow_column: pyarrow.Array,
+    arrow_type: pyarrow.DataType,
+    arrow_column: Union[pyarrow.Array, pyarrow.ChunkedArray],
     tz: str = None,
     caps: DestinationCapabilitiesContext = None,
-) -> Tuple[pyarrow.DataType, pyarrow.Array]:
-    """Normalize arrow timestamp column timezone according to dlt schema column convention.
-
-    Args:
-        column: dlt column schema with timezone hint
-        arrow_type: actual PyArrow data type
-        arrow_column: actual PyArrow column data
-        tz: timezone tz-aware columns are labelled with
-        caps: destination capabilities, a destination without tz support gets naive columns
-
-    Returns:
-        Tuple of (modified_type, modified_column) or (arrow_field, arrow_column) if no changes needed
-    """
+) -> Tuple[pyarrow.DataType, Union[pyarrow.Array, pyarrow.ChunkedArray]]:
+    """Normalize extension storage, decimal-hinted strings, and timestamp timezones."""
     tz = tz or get_context_timezone_name()
+    if isinstance(arrow_type, pyarrow.BaseExtensionType):
+        arrow_column = _extension_column_to_plain(arrow_type, arrow_column)
+        arrow_type = arrow_column.type
     if not should_normalize_py_arrow_item_column(column, arrow_type, tz, caps):
         return arrow_type, arrow_column
+    if _is_arrow_string(arrow_type):
+        decimal_type = get_py_arrow_datatype(
+            column,
+            caps if caps is not None else DestinationCapabilitiesContext.generic_capabilities(),
+            tz,
+        )
+        return decimal_type, _cast_arrow_string_to_decimal(
+            column["name"], arrow_column, decimal_type
+        )
 
     unit = arrow_type.unit
     current_tz = arrow_type.tz
