@@ -1,6 +1,6 @@
 import os
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -9,12 +9,14 @@ import pyarrow as pa
 
 import dlt
 from dlt.common import json, Decimal
+from dlt.common.typing import TLoaderFileFormat
 from dlt.common.configuration.container import Container
 from dlt.common.configuration.specs.timezone_context import TimezoneContext
 from dlt.common.data_writers.writers import count_rows_in_items
 from dlt.common.time import ensure_pendulum_datetime
 from dlt.common.utils import uniq_id
 from dlt.common.libs.pyarrow import (
+    ArrowDecimalConversionException,
     NameNormalizationCollision,
     remove_columns,
     normalize_py_arrow_item,
@@ -990,3 +992,98 @@ def test_extracted_parquet_follows_context_timezone(tz_name: str) -> None:
     # a naive input keeps its wall clock, so its instant moves with the zone
     assert aware[0] == TZ_NAIVE_IN.replace(tzinfo=ZoneInfo(tz_name))
     assert naive[0].replace(tzinfo=None) == TZ_NAIVE_IN
+
+
+@pytest.mark.parametrize("loader_file_format", [None, "parquet"])
+def test_load_canonical_extension_types(loader_file_format: Optional[TLoaderFileFormat]) -> None:
+    uid = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+    table = pa.table(
+        {
+            "id": pa.array([1, 2], type=pa.int64()),
+            "doc": pa.array(['{"a": [1, 2]}', None], type=pa.json_()),
+            "uid": pa.array([bytes.fromhex(uid.replace("-", "")), None], type=pa.uuid()),
+            "span": pa.array(
+                ["[1,5)", None], type=pa.opaque(pa.string(), "range", "example.source")
+            ),
+            "geom": pa.array(
+                [b"\x01\x02", None], type=pa.opaque(pa.binary(), "geometry", "example.source")
+            ),
+        }
+    )
+
+    pipeline = dlt.pipeline("arrow_" + uniq_id(), destination="duckdb")
+    pipeline.run(table, table_name="ext", loader_file_format=loader_file_format)
+
+    columns = pipeline.default_schema.get_table_columns("ext")
+    assert columns["doc"]["data_type"] == "json"
+    assert columns["uid"]["data_type"] == "text"
+    assert columns["span"]["data_type"] == "text"
+    assert columns["geom"]["data_type"] == "binary"
+    with pipeline.sql_client() as client:
+        rows = client.execute_sql("SELECT id, doc, uid, span, geom FROM ext ORDER BY id")
+    assert rows[0][1:] == ('{"a": [1, 2]}', uid, "[1,5)", b"\x01\x02")
+    assert rows[1][1:] == (None, None, None, None)
+
+
+@pytest.mark.parametrize("loader_file_format", [None, "parquet"], ids=["default", "parquet"])
+def test_load_arrow_strings_with_decimal_hints(
+    loader_file_format: Optional[TLoaderFileFormat],
+) -> None:
+    dtype = pa.opaque(pa.string(), "numeric(18,3)", "example.source")
+    table = pa.table(
+        {
+            "id": pa.array([1, 2, 3], type=pa.int64()),
+            "amount": pa.array(["-1234.50", "0.01", None]),
+            "units": pa.array(["-7", "0", None], type=dtype),
+            "unhinted": pa.array(["NaN", "1.50", None], type=dtype),
+            "hinted_text": pa.array(["NaN", "1.50", None], type=dtype),
+            "native": pa.array([Decimal("1.23"), Decimal("2.34"), None], type=pa.decimal128(8, 2)),
+        }
+    )
+
+    pipeline = dlt.pipeline("arrow_" + uniq_id(), destination="duckdb")
+    pipeline.run(
+        table,
+        table_name="num",
+        loader_file_format=loader_file_format,
+        columns={
+            "amount": {"data_type": "decimal", "precision": 10, "scale": 2},
+            "units": {"data_type": "decimal", "precision": 18, "scale": 0},
+            "hinted_text": {"data_type": "text"},
+        },
+    )
+
+    columns = pipeline.default_schema.get_table_columns("num")
+    assert (columns["amount"]["data_type"], columns["amount"]["precision"]) == ("decimal", 10)
+    assert columns["amount"]["scale"] == 2
+    assert (columns["units"]["data_type"], columns["units"]["precision"]) == ("decimal", 18)
+    assert columns["units"]["scale"] == 0
+    assert columns["unhinted"]["data_type"] == "text"
+    assert columns["hinted_text"]["data_type"] == "text"
+    assert columns["native"]["data_type"] == "decimal"
+    with pipeline.sql_client() as client:
+        rows = client.execute_sql(
+            "SELECT amount, units, unhinted, hinted_text, native FROM num ORDER BY id"
+        )
+    assert rows == [
+        (Decimal("-1234.50"), Decimal("-7"), "NaN", "NaN", Decimal("1.23")),
+        (Decimal("0.01"), Decimal("0"), "1.50", "1.50", Decimal("2.34")),
+        (None, None, None, None, None),
+    ]
+
+
+def test_load_decimal_hinted_opaque_nan_fails_naming_column() -> None:
+    dtype = pa.opaque(pa.string(), "numeric(10,2)", "example.source")
+    table = pa.table({"amount": pa.array(["1.00", "NaN"], type=dtype)})
+
+    pipeline = dlt.pipeline("arrow_" + uniq_id(), destination="duckdb")
+    with pytest.raises(PipelineStepFailed) as py_ex:
+        pipeline.run(
+            table,
+            table_name="num",
+            columns={"amount": {"data_type": "decimal", "precision": 10, "scale": 2}},
+        )
+
+    assert isinstance(py_ex.value.__context__, ArrowDecimalConversionException)
+    assert py_ex.value.__context__.column_name == "amount"
+    assert py_ex.value.__context__.value == "NaN"

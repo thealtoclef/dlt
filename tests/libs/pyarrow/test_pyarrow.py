@@ -435,6 +435,18 @@ def test_exception_for_schema_with_unsupported_arrow_type() -> None:
     assert "col2" in msg
 
 
+def test_canonical_extension_types_to_columns() -> None:
+    # json keeps its meaning, uuid becomes its text form, opaque and other extensions read as their storage
+    assert get_column_type_from_py_arrow(pa.json_()) == {"data_type": "json"}
+    assert get_column_type_from_py_arrow(pa.uuid()) == {"data_type": "text"}
+    assert get_column_type_from_py_arrow(
+        pa.opaque(pa.string(), "numeric(10,2)", "example.source")
+    ) == {"data_type": "text"}
+    assert get_column_type_from_py_arrow(pa.opaque(pa.binary(), "geometry", "example.source")) == {
+        "data_type": "binary"
+    }
+
+
 def _row_at_index(table: pa.Table, index: int) -> List[Any]:
     return [table.column(column_name)[index].as_py() for column_name in table.column_names]
 
