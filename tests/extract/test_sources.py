@@ -541,6 +541,60 @@ def test_select_resources() -> None:
     assert list(s.with_resources()) == []
 
 
+def test_with_resource_names(tmp_path) -> None:
+    @dlt.resource(name="parent", write_disposition="merge", primary_key="id")
+    def parent():
+        dlt.current.resource_state()["parent"] = True
+        yield {"id": 1}
+
+    @dlt.transformer(data_from=parent, name="child")
+    def child(item):
+        dlt.current.resource_state()["child"] = True
+        yield {"id": item["id"] * 2}
+
+    @dlt.resource(name="other")
+    def other():
+        yield {"id": 3}
+
+    @dlt.source
+    def rename_source():
+        return [parent, child, other]
+
+    source = rename_source()
+    renamed = source.with_resource_names({"parent": "users", "child": "orders"})
+    assert renamed is not source
+    assert list(source.resources) == ["parent", "child", "other"]
+    assert list(renamed.resources) == ["users", "orders", "other"]
+    assert renamed.resources["orders"]._pipe.parent.name == "users"
+    assert list(source.with_resources("child")) != []
+    assert list(renamed.with_resources("orders")) == [{"id": 2}]
+
+    selected = source.with_resources("child").with_resource_names({"child": "orders"})
+    assert list(selected.selected_resources) == ["orders"]
+    assert sorted(renamed.discover_schema().data_table_names(include_incomplete=True)) == [
+        "orders",
+        "other",
+        "users",
+    ]
+
+    pipeline = dlt.pipeline("rename_source_test", destination="dummy", pipelines_dir=str(tmp_path))
+    pipeline.extract(renamed)
+    assert pipeline.state["sources"]["rename_source"]["resources"] == {
+        "users": {"parent": True},
+        "orders": {"child": True},
+    }
+
+    with pytest.raises(ResourcesNotFoundError):
+        source.with_resource_names({"missing": "renamed"})
+    with pytest.raises(ValueError, match="already used"):
+        source.with_resource_names({"parent": "other"})
+    with pytest.raises(ValueError, match="distinct"):
+        source.with_resource_names({"parent": "renamed", "child": "renamed"})
+    with pytest.raises(ValueError, match="non-empty"):
+        source.with_resource_names({"parent": " "})
+    assert list(source.with_resource_names({}).resources) == ["parent", "child", "other"]
+
+
 def test_clone_source() -> None:
     @dlt.source
     def test_source(no_resources):

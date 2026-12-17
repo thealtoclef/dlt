@@ -233,6 +233,12 @@ dbml = [
     "pydbml"
 ]
 
+# bundled sources of the fork (dlt-core)
+pg_replication = [
+    "cdcx; python_version >= '3.11'",
+    "pyarrow>=19.0.0",
+]
+
 # GitHub App authentication signs an App JWT to request an opaque installation token
 github = [
     "pyjwt[crypto]>=2.13",
@@ -309,6 +315,7 @@ dev = [
 # NOTE: those dependencies are used to test built in sources
 sources = [
     "connectorx>=0.4.6",
+    "pg8000>=1.31,<2; python_version >= '3.11'",
     "pymysql>=1.1.0,<2",
     "openpyxl>=3,<4",
     "mimesis>=7.0.0,<8",
@@ -524,6 +531,8 @@ module = [
     "sources.*",
     "utils.*",
     "connectorx",
+    "cdcx",
+    "cdcx.*",
     "s3fs.*",
     "win_precise_time",
     "google.*",
