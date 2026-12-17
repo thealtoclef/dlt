@@ -238,6 +238,10 @@ pg_replication = [
     "cdcx; python_version >= '3.11'",
     "pyarrow>=19.0.0",
 ]
+mysql_replication = [
+    "cdcx; python_version >= '3.11'",
+    "pyarrow>=19.0.0",
+]
 
 # GitHub App authentication signs an App JWT to request an opaque installation token
 github = [
