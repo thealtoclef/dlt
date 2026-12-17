@@ -1178,6 +1178,14 @@ wheels = [
 ]
 
 [[package]]
+name = "cdcx"
+version = "0.1.0"
+source = { git = "https://github.com/thealtoclef/cdcx.git?subdirectory=crates%2Fcdcx-python#9e6d10d7fcd73fd7b52238f1477402cb96a54dbc" }
+dependencies = [
+    { name = "pyarrow" },
+]
+
+[[package]]
 name = "certifi"
 version = "2025.1.31"
 source = { registry = "https://pypi.org/simple" }
@@ -2557,6 +2565,10 @@ oracle = [
 parquet = [
     { name = "pyarrow" },
 ]
+pg-replication = [
+    { name = "cdcx", marker = "python_full_version >= '3.11'" },
+    { name = "pyarrow" },
+]
 polars = [
     { name = "polars" },
 ]
@@ -2722,6 +2734,8 @@ sources = [
     { name = "connectorx" },
     { name = "mimesis" },
     { name = "openpyxl" },
+    { name = "pg8000", version = "1.31.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and python_full_version < '3.14'" },
+    { name = "pg8000", version = "1.31.8", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14'" },
     { name = "pymysql" },
     { name = "sqlalchemy" },
 ]
@@ -2752,6 +2766,7 @@ requires-dist = [
     { name = "botocore", marker = "extra == 'athena'", specifier = ">=1.28" },
     { name = "botocore", marker = "extra == 'filesystem'", specifier = ">=1.28" },
     { name = "botocore", marker = "extra == 's3'", specifier = ">=1.28" },
+    { name = "cdcx", marker = "python_full_version >= '3.11' and extra == 'pg-replication'", git = "https://github.com/thealtoclef/cdcx.git?subdirectory=crates%2Fcdcx-python" },
     { name = "click", specifier = ">=7.1" },
     { name = "clickhouse-connect", marker = "extra == 'clickhouse'", specifier = ">=0.7.7" },
     { name = "clickhouse-driver", marker = "extra == 'clickhouse'", specifier = ">=0.2.7" },
@@ -2821,6 +2836,7 @@ requires-dist = [
     { name = "pyarrow", marker = "extra == 'lancedb'", specifier = ">=16.0.0" },
     { name = "pyarrow", marker = "extra == 'motherduck'", specifier = ">=16.0.0" },
     { name = "pyarrow", marker = "extra == 'parquet'", specifier = ">=16.0.0" },
+    { name = "pyarrow", marker = "extra == 'pg-replication'", specifier = ">=19.0.0" },
     { name = "pyarrow", marker = "extra == 'pyiceberg'", specifier = ">=16.0.0" },
     { name = "pyarrow", marker = "extra == 'synapse'", specifier = ">=16.0.0" },
     { name = "pyarrow-hotfix", marker = "extra == 'data-quality'", specifier = ">=0.4" },
@@ -2862,7 +2878,7 @@ requires-dist = [
     { name = "weaviate-client", marker = "extra == 'weaviate'", specifier = ">=4.0.0,<5.0.0" },
     { name = "win-precise-time", marker = "python_full_version < '3.13' and os_name == 'nt'", specifier = ">=1.4.2" },
 ]
-provides-extras = ["hub", "gcp", "bigquery", "postgres", "redshift", "parquet", "polars", "duckdb", "ducklake", "filesystem", "s3", "gs", "az", "hf", "sftp", "http", "snowflake", "motherduck", "cli", "athena", "weaviate", "mssql", "synapse", "fabric", "oracle", "qdrant", "databricks", "clickhouse", "doris", "dremio", "lancedb", "lance", "data-quality", "deltalake", "sql-database", "sqlalchemy", "pyiceberg", "postgis", "dbml", "github"]
+provides-extras = ["hub", "gcp", "bigquery", "postgres", "redshift", "parquet", "polars", "duckdb", "ducklake", "filesystem", "s3", "gs", "az", "hf", "sftp", "http", "snowflake", "motherduck", "cli", "athena", "weaviate", "mssql", "synapse", "fabric", "oracle", "qdrant", "databricks", "clickhouse", "doris", "dremio", "lancedb", "lance", "data-quality", "deltalake", "sql-database", "sqlalchemy", "pyiceberg", "postgis", "dbml", "pg-replication", "github"]
 
 [package.metadata.requires-dev]
 adbc = [
@@ -2965,6 +2981,7 @@ sources = [
     { name = "connectorx", specifier = ">=0.4.6" },
     { name = "mimesis", specifier = ">=7.0.0,<8" },
     { name = "openpyxl", specifier = ">=3,<4" },
+    { name = "pg8000", marker = "python_full_version >= '3.11'", specifier = ">=1.31,<2" },
     { name = "pymysql", specifier = ">=1.1.0,<2" },
     { name = "sqlalchemy", specifier = "<2" },
 ]
@@ -7411,6 +7428,44 @@ wheels = [
 ]
 
 [[package]]
+name = "pg8000"
+version = "1.31.5"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version == '3.13.*' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten'",
+    "python_full_version == '3.13.*' and (platform_python_implementation == 'PyPy' or sys_platform == 'emscripten')",
+    "python_full_version == '3.12.*' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten'",
+    "python_full_version == '3.12.*' and (platform_python_implementation == 'PyPy' or sys_platform == 'emscripten')",
+    "python_full_version == '3.11.*' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten'",
+    "python_full_version == '3.11.*' and (platform_python_implementation == 'PyPy' or sys_platform == 'emscripten')",
+]
+dependencies = [
+    { name = "python-dateutil" },
+    { name = "scramp", version = "1.4.5", source = { registry = "https://pypi.org/simple" } },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/c8/9a/077ab21e700051e03d8c5232b6bcb9a1a4d4b6242c9a0226df2cfa306414/pg8000-1.31.5.tar.gz", hash = "sha256:46ebb03be52b7a77c03c725c79da2ca281d6e8f59577ca66b17c9009618cae78", size = 118933, upload-time = "2025-09-14T09:16:49.748Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/45/07/5fd183858dff4d24840f07fc845f213cd371a19958558607ba22035dadd7/pg8000-1.31.5-py3-none-any.whl", hash = "sha256:0af2c1926b153307639868d2ee5cef6cd3a7d07448e12736989b10e1d491e201", size = 57816, upload-time = "2025-09-14T09:16:47.798Z" },
+]
+
+[[package]]
+name = "pg8000"
+version = "1.31.8"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.14' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten'",
+    "python_full_version >= '3.14' and (platform_python_implementation == 'PyPy' or sys_platform == 'emscripten')",
+]
+dependencies = [
+    { name = "python-dateutil" },
+    { name = "scramp", version = "1.5.0", source = { registry = "https://pypi.org/simple" } },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/6f/b0/487dce1bc2e41bd8b8ad09d0f28c8e19fe2a85a8c9acfd1b050c729e076b/pg8000-1.31.8.tar.gz", hash = "sha256:15708af736c94f3949595b34001affb63b7e3b168ff933d019fbc4e0582dbad3", size = 122712, upload-time = "2026-12-03T22:19:18.702Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/47/c7/9d56b5588edc99deafa5944addc1911de9ad2df8efa48e8fe5c2902ffab1/pg8000-1.31.8-py3-none-any.whl", hash = "sha256:81835b63d39f84a4b8aa8b2f1ae512c25cbc167f9dc361daf9755f7fb8e66a21", size = 58770, upload-time = "2026-12-03T22:19:16.371Z" },
+]
+
+[[package]]
 name = "pillow"
 version = "11.2.1"
 source = { registry = "https://pypi.org/simple" }
@@ -9505,7 +9560,7 @@ dependencies = [
     { name = "pytz" },
     { name = "requests", version = "2.32.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or python_full_version >= '3.13'" },
     { name = "requests", version = "2.34.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and python_full_version < '3.13'" },
-    { name = "scramp" },
+    { name = "scramp", version = "1.4.5", source = { registry = "https://pypi.org/simple" } },
     { name = "setuptools" },
 ]
 wheels = [
@@ -10093,12 +10148,38 @@ wheels = [
 name = "scramp"
 version = "1.4.5"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version == '3.13.*' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten'",
+    "python_full_version == '3.13.*' and (platform_python_implementation == 'PyPy' or sys_platform == 'emscripten')",
+    "python_full_version == '3.12.*' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten'",
+    "python_full_version == '3.12.*' and (platform_python_implementation == 'PyPy' or sys_platform == 'emscripten')",
+    "python_full_version == '3.11.*' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten'",
+    "python_full_version == '3.11.*' and (platform_python_implementation == 'PyPy' or sys_platform == 'emscripten')",
+    "python_full_version < '3.11' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten'",
+    "python_full_version < '3.11' and (platform_python_implementation == 'PyPy' or sys_platform == 'emscripten')",
+]
 dependencies = [
     { name = "asn1crypto" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/f9/fa/8f1b99c3f875f334ac782e173ec03c35c246ec7a94fc5dd85153bc1d8285/scramp-1.4.5.tar.gz", hash = "sha256:be3fbe774ca577a7a658117dca014e5d254d158cecae3dd60332dfe33ce6d78e", size = 16169, upload-time = "2024-04-13T12:35:19.617Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d9/9f/8b2f2749ccfbe4fcef08650896ac47ed919ff25b7ac57b7a1ae7da16c8c3/scramp-1.4.5-py3-none-any.whl", hash = "sha256:50e37c464fc67f37994e35bee4151e3d8f9320e9c204fca83a5d313c121bbbe7", size = 12781, upload-time = "2024-04-13T12:35:17.466Z" },
+]
+
+[[package]]
+name = "scramp"
+version = "1.5.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.14' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten'",
+    "python_full_version >= '3.14' and (platform_python_implementation == 'PyPy' or sys_platform == 'emscripten')",
+]
+dependencies = [
+    { name = "asn1crypto" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/1f/10/a32f434a66d8c0b3c09a9e314213591017d2a96ec3bd2568717669e582c9/scramp-1.5.0.tar.gz", hash = "sha256:21b88a54bc4b656f57de9f0f6be531ca99f7efe49220bbd083b84cf88748e395", size = 34402, upload-time = "2026-10-25T17:43:19.122Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ff/62/231ee179d8995d28981414432bf79492f0b909f5820452b77f422fdce259/scramp-1.5.0-py3-none-any.whl", hash = "sha256:8280608f568e81da9e9c9d69cac1331b836622d9b48bf5c5e400e16129c6d1fa", size = 20233, upload-time = "2026-10-25T17:43:17.87Z" },
 ]
 
 [[package]]

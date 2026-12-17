@@ -1,0 +1,219 @@
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, Iterator, List, Optional, Protocol, Set, Tuple
+
+import dlt
+from dlt.common.exceptions import MissingDependencyException
+from dlt.common.libs.pyarrow import pyarrow as pa
+from dlt.common.schema.typing import TTableSchemaColumns
+from dlt.common.schema.utils import dlt_id_column, dlt_load_id_column
+from dlt.common.storages.load_package import load_package_state
+from dlt.extract import DltResource
+from dlt.extract.items import DataItemWithMeta
+from dlt.sources.helpers.replication.exceptions import DataLossError
+from dlt.sources.helpers.replication.hints import (
+    C_DLT_DELETED_TS,
+    C_DLT_LSN,
+    TWriteDispositionArg,
+    replication_columns,
+)
+from dlt.sources.helpers.replication.resnapshot import (
+    clear_resnapshot,
+    pending_resnapshots,
+    request_resnapshot,
+)
+from dlt.sources.helpers.replication.snapshot import (
+    C_DLT_ID,
+    C_DLT_LOAD_ID,
+    add_dlt_row_columns,
+    is_snapshot_done,
+    mark_snapshot_done,
+)
+
+CDCX_REQUIREMENT = (
+    "cdcx @ git+https://github.com/thealtoclef/cdcx.git#subdirectory=crates/cdcx-python"
+)
+_TABLE = Tuple[str, str]
+# dlt's integer types are signed; decimal is the only exact type for the full uint64 domain.
+_UNSIGNED_TYPES = {
+    pa.uint8(): pa.int16(),
+    pa.uint16(): pa.int32(),
+    pa.uint32(): pa.int64(),
+    pa.uint64(): pa.decimal128(20, 0),
+}
+
+
+class ChangeStream(Protocol):
+    @property
+    def position(self) -> Optional[str]: ...
+
+    def __iter__(self) -> Iterator[Tuple[_TABLE, pa.RecordBatch, str]]: ...
+
+
+@dataclass(frozen=True)
+class NativeReplication:
+    current_position: Callable[[str], str]
+    initial_position: Callable[[List[_TABLE]], str]
+    snapshot: Callable[[_TABLE, str], Iterator[pa.RecordBatch]]
+    changes: Callable[[List[_TABLE], str, str, Optional[str]], ChangeStream]
+    legacy_position: Callable[[Dict[str, Any]], Optional[str]]
+
+
+def missing_cdcx(source: str) -> MissingDependencyException:
+    return MissingDependencyException(
+        source, [CDCX_REQUIREMENT], "Install cdcx with table discovery on Python 3.11 or newer."
+    )
+
+
+def replication_resource(
+    native: NativeReplication,
+    resource_name: str,
+    schema_name: str,
+    select_tables: Callable[[Set[str]], List[str]],
+    columns: Dict[str, TTableSchemaColumns],
+    initial_snapshots: bool,
+    write_disposition: TWriteDispositionArg,
+    reset: bool,
+    max_batches: Optional[int],
+) -> DltResource:
+    """Load bounded Arrow streams and retain only positions safe to resume after extraction."""
+    if max_batches is not None and max_batches < 1:
+        raise ValueError("max_batches must be at least one")
+
+    def with_table(
+        item: Any, name: str, identity: Optional[List[str]] = None, replace: bool = False
+    ) -> DataItemWithMeta:
+        hints = dlt.mark.make_hints(
+            table_name=name,
+            write_disposition="replace" if replace else write_disposition,
+            primary_key=identity,
+            columns={
+                **columns.get(name, {}),
+                **replication_columns(),
+                C_DLT_ID: dlt_id_column(),
+                C_DLT_LOAD_ID: dlt_load_id_column(),
+            },
+        )
+        return dlt.mark.with_hints(item, hints, create_table_variant=True)
+
+    def with_batch(
+        batch: pa.RecordBatch, name: str, load_id: str, replace: bool = False
+    ) -> DataItemWithMeta:
+        identity = [
+            field.name
+            for field in batch.schema
+            if field.metadata and field.metadata.get(b"cdcx.identity") == b"true"
+        ]
+        if not identity:
+            raise DataLossError(f"cdcx did not supply a row identity for {schema_name}.{name}")
+        return with_table(_load_batch(batch, load_id), name, identity, replace)
+
+    def snapshot(
+        name: str, position: str, load_id: str, replace: bool = False
+    ) -> Iterator[DataItemWithMeta]:
+        empty = True
+        for batch in native.snapshot((schema_name, name), position):
+            empty = False
+            yield with_batch(batch, name, load_id, replace)
+        if empty and replace:
+            yield with_table(dlt.mark.materialize_table_schema(), name, replace=True)
+
+    def batches() -> Iterator[DataItemWithMeta]:
+        state = dlt.current.resource_state()
+        enrolled = state.get("tables")
+        known = set(enrolled or ())
+        table_names = select_tables(known)
+        tables = [(schema_name, name) for name in table_names]
+        stored = None if reset else state.get("position") or native.legacy_position(state)
+        start = native.initial_position(tables) if stored is None else stored
+        load_id = load_package_state()["load_id"]
+        replace = set(pending_resnapshots(state)).intersection(table_names)
+        if reset:
+            for name in replace:
+                clear_resnapshot(state, name)
+            replace.clear()
+        new = set()
+        if initial_snapshots:
+            for name in table_names:
+                if name in replace or (not reset and is_snapshot_done(schema_name, name)):
+                    continue
+                if stored is not None and enrolled is not None and name not in known:
+                    new.add(name)
+                else:
+                    yield from snapshot(name, start, load_id)
+                    mark_snapshot_done(schema_name, name)
+
+        # A new table's snapshot substitutes for its old log window. Reading that
+        # window could include changes to a different table that used its name.
+        if new:
+            tables = [table for table in tables if table[1] not in new]
+        stop = native.current_position(start)
+        position = stop
+        state["tables"] = [name for _, name in tables]
+        if tables:
+            stream = native.changes(tables, start, stop, stored)
+            skip = set(replace)
+            try:
+                for index, ((_, name), batch, position) in enumerate(stream, 1):
+                    if name not in skip:
+                        if _contains(batch["_cdc_op"], "truncate"):
+                            request_resnapshot(state, name, "TRUNCATE")
+                            skip.add(name)
+                        else:
+                            missing = pa.compute.greater(
+                                pa.compute.list_value_length(batch["_cdc_unavailable"]), 0
+                            )
+                            # Key-only tombstones can delete rows without the missing payload.
+                            if pa.compute.any(
+                                pa.compute.and_(
+                                    missing, pa.compute.not_equal(batch["_cdc_op"], "delete")
+                                )
+                            ).as_py():
+                                raise DataLossError(
+                                    f"Change batch for {schema_name}.{name} at {position} has"
+                                    " unavailable values on a non-delete row. Use a replica"
+                                    " identity that supplies the old values before resuming or"
+                                    " take a new snapshot."
+                                )
+                            yield with_batch(batch, name, load_id)
+                    # don't stop at a batch whose transaction cannot advance the checkpoint
+                    if max_batches is not None and index >= max_batches and position != start:
+                        state["position"] = position
+                        return
+                position = stream.position
+            finally:
+                # A traceback can retain this frame, but must not keep the replication connection.
+                del stream
+            if position is None:
+                raise RuntimeError("cdcx ended without a resume position")
+        state["position"] = position
+        for name in sorted(new):
+            yield from snapshot(name, stop, load_id)
+            mark_snapshot_done(schema_name, name)
+        state["tables"] = table_names
+        for name in sorted(replace):
+            yield from snapshot(name, stop, load_id, replace=True)
+            clear_resnapshot(state, name)
+
+    return dlt.resource(batches, name=resource_name)
+
+
+def _contains(values: pa.Array, value: str) -> bool:
+    return bool(pa.compute.any(pa.compute.equal(values, value)).as_py())
+
+
+def _load_batch(batch: pa.RecordBatch, load_id: str) -> pa.Table:
+    deleted_at = pa.compute.if_else(
+        pa.compute.equal(batch["_cdc_op"], "delete"), batch["_cdc_commit_ts"], None
+    ).cast(pa.timestamp("us", tz="UTC"))
+    lsn = batch["_cdc_position"].cast(pa.int64())
+    table = pa.Table.from_batches([batch]).drop_columns(
+        ["_cdc_op", "_cdc_commit_ts", "_cdc_position", "_cdc_unavailable"]
+    )
+    for index, field in enumerate(table.schema):
+        if (target := _UNSIGNED_TYPES.get(field.type)) is not None:
+            table = table.set_column(
+                index, field.with_type(target), table.column(index).cast(target)
+            )
+    return add_dlt_row_columns(
+        table.append_column(C_DLT_LSN, lsn).append_column(C_DLT_DELETED_TS, deleted_at), load_id
+    )
