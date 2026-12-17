@@ -1178,6 +1178,14 @@ wheels = [
 ]
 
 [[package]]
+name = "cdcx"
+version = "0.1.0"
+source = { git = "https://github.com/thealtoclef/cdcx.git?subdirectory=crates%2Fcdcx-python#13fef3e46e304abc8759b65a95fe28ffea23d71a" }
+dependencies = [
+    { name = "pyarrow" },
+]
+
+[[package]]
 name = "certifi"
 version = "2025.1.31"
 source = { registry = "https://pypi.org/simple" }
@@ -2557,6 +2565,11 @@ oracle = [
 parquet = [
     { name = "pyarrow" },
 ]
+pg-replication = [
+    { name = "cdcx", marker = "python_full_version >= '3.11'" },
+    { name = "psycopg2-binary" },
+    { name = "pyarrow" },
+]
 polars = [
     { name = "polars" },
 ]
@@ -2752,6 +2765,7 @@ requires-dist = [
     { name = "botocore", marker = "extra == 'athena'", specifier = ">=1.28" },
     { name = "botocore", marker = "extra == 'filesystem'", specifier = ">=1.28" },
     { name = "botocore", marker = "extra == 's3'", specifier = ">=1.28" },
+    { name = "cdcx", marker = "python_full_version >= '3.11' and extra == 'pg-replication'", git = "https://github.com/thealtoclef/cdcx.git?subdirectory=crates%2Fcdcx-python" },
     { name = "click", specifier = ">=7.1" },
     { name = "clickhouse-connect", marker = "extra == 'clickhouse'", specifier = ">=0.7.7" },
     { name = "clickhouse-driver", marker = "extra == 'clickhouse'", specifier = ">=0.2.7" },
@@ -2804,6 +2818,7 @@ requires-dist = [
     { name = "pluggy", specifier = ">=1.3.0" },
     { name = "pointblank", marker = "extra == 'data-quality'", specifier = ">=1.3.0,<2" },
     { name = "polars", marker = "extra == 'polars'", specifier = ">=1.0.0" },
+    { name = "psycopg2-binary", marker = "extra == 'pg-replication'", specifier = ">=2.9" },
     { name = "psycopg2-binary", marker = "extra == 'postgis'", specifier = ">=2.9.1" },
     { name = "psycopg2-binary", marker = "extra == 'postgres'", specifier = ">=2.9.1" },
     { name = "psycopg2-binary", marker = "extra == 'redshift'", specifier = ">=2.9.1" },
@@ -2821,6 +2836,7 @@ requires-dist = [
     { name = "pyarrow", marker = "extra == 'lancedb'", specifier = ">=16.0.0" },
     { name = "pyarrow", marker = "extra == 'motherduck'", specifier = ">=16.0.0" },
     { name = "pyarrow", marker = "extra == 'parquet'", specifier = ">=16.0.0" },
+    { name = "pyarrow", marker = "extra == 'pg-replication'", specifier = ">=19.0.0" },
     { name = "pyarrow", marker = "extra == 'pyiceberg'", specifier = ">=16.0.0" },
     { name = "pyarrow", marker = "extra == 'synapse'", specifier = ">=16.0.0" },
     { name = "pyarrow-hotfix", marker = "extra == 'data-quality'", specifier = ">=0.4" },
@@ -2862,7 +2878,7 @@ requires-dist = [
     { name = "weaviate-client", marker = "extra == 'weaviate'", specifier = ">=4.0.0,<5.0.0" },
     { name = "win-precise-time", marker = "python_full_version < '3.13' and os_name == 'nt'", specifier = ">=1.4.2" },
 ]
-provides-extras = ["hub", "gcp", "bigquery", "postgres", "redshift", "parquet", "polars", "duckdb", "ducklake", "filesystem", "s3", "gs", "az", "hf", "sftp", "http", "snowflake", "motherduck", "cli", "athena", "weaviate", "mssql", "synapse", "fabric", "oracle", "qdrant", "databricks", "clickhouse", "doris", "dremio", "lancedb", "lance", "data-quality", "deltalake", "sql-database", "sqlalchemy", "pyiceberg", "postgis", "dbml", "github"]
+provides-extras = ["hub", "gcp", "bigquery", "postgres", "redshift", "parquet", "polars", "duckdb", "ducklake", "filesystem", "s3", "gs", "az", "hf", "sftp", "http", "snowflake", "motherduck", "cli", "athena", "weaviate", "mssql", "synapse", "fabric", "oracle", "qdrant", "databricks", "clickhouse", "doris", "dremio", "lancedb", "lance", "data-quality", "deltalake", "sql-database", "sqlalchemy", "pyiceberg", "postgis", "dbml", "pg-replication", "github"]
 
 [package.metadata.requires-dev]
 adbc = [
