@@ -186,6 +186,9 @@ def replication_resource(
             if position is None:
                 raise RuntimeError("cdcx ended without a resume position")
         state["position"] = position
+        if position != stop:
+            # An undecided transaction can keep the resume point before the snapshot boundary.
+            return
         for name in sorted(new):
             yield from snapshot(name, stop, load_id)
             mark_snapshot_done(schema_name, name)
