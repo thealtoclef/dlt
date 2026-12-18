@@ -2391,7 +2391,7 @@ wheels = [
 ]
 
 [[package]]
-name = "dlt"
+name = "dlt-core"
 version = "1.34.0"
 source = { editable = "." }
 dependencies = [
