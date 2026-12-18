@@ -222,6 +222,11 @@ dbml = [
     "pydbml"
 ]
 
+# GitHub App authentication signs an App JWT to request an opaque installation token
+github = [
+    "pyjwt[crypto]>=2.13",
+]
+
 [project.urls]
 Homepage = "https://github.com/dlt-hub"
 Repository = "https://github.com/dlt-hub/dlt"
