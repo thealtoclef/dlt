@@ -222,6 +222,11 @@ dbml = [
     "pydbml"
 ]
 
+# a GitHub App's installation token is a JWT signed with RS256
+github = [
+    "pyjwt[crypto]>=2.13",
+]
+
 [project.urls]
 Homepage = "https://github.com/dlt-hub"
 Repository = "https://github.com/dlt-hub/dlt"
