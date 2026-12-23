@@ -235,11 +235,11 @@ dbml = [
 
 # bundled sources of the fork (dlt-core)
 pg_replication = [
-    "cdcx; python_version >= '3.11'",
+    "cdcx>=202612.23.0; python_version >= '3.11'",
     "pyarrow>=19.0.0",
 ]
 mysql_replication = [
-    "cdcx; python_version >= '3.11'",
+    "cdcx>=202612.23.0; python_version >= '3.11'",
     "pyarrow>=19.0.0",
 ]
 
