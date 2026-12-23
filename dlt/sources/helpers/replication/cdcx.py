@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from contextlib import AbstractContextManager
 from typing import Any, Callable, Dict, Iterator, List, Optional, Protocol, Set, Tuple
 
 import dlt
@@ -61,14 +62,15 @@ def missing_cdcx(source: str) -> MissingDependencyException:
 
 
 def replication_resource(
-    native: NativeReplication,
+    native_factory: Callable[[str], NativeReplication],
     schema_name: str,
-    select_tables: Callable[[Set[str]], List[str]],
+    select_tables: Callable[[str, Set[str]], List[str]],
     columns: Dict[str, TTableSchemaColumns],
     initial_snapshots: bool,
     write_disposition: TWriteDispositionArg,
     reset: bool,
     max_batches: Optional[int],
+    connection_scope: Callable[[], AbstractContextManager[str]],
 ) -> DltResource:
     """Load bounded Arrow streams and retain only positions safe to resume after extraction."""
     if max_batches is not None and max_batches < 1:
@@ -103,7 +105,7 @@ def replication_resource(
         return with_table(_load_batch(batch, load_id), name, identity, replace)
 
     def snapshot(
-        name: str, position: str, load_id: str, replace: bool = False
+        native: NativeReplication, name: str, position: str, load_id: str, replace: bool = False
     ) -> Iterator[DataItemWithMeta]:
         empty = True
         for batch in native.snapshot((schema_name, name), position):
@@ -112,11 +114,12 @@ def replication_resource(
         if empty and replace:
             yield with_table(dlt.mark.materialize_table_schema(), name, replace=True)
 
-    def batches() -> Iterator[DataItemWithMeta]:
+    def _batches(connection: str) -> Iterator[DataItemWithMeta]:
+        native = native_factory(connection)
         state = dlt.current.resource_state()
         enrolled = state.get("tables")
         known = set(enrolled or ())
-        table_names = select_tables(known)
+        table_names = select_tables(connection, known)
         tables = [(schema_name, name) for name in table_names]
         stored = None if reset else state.get("position") or native.legacy_position(state)
         start = native.initial_position(tables) if stored is None else stored
@@ -134,7 +137,7 @@ def replication_resource(
                 if stored is not None and enrolled is not None and name not in known:
                     new.add(name)
                 else:
-                    yield from snapshot(name, start, load_id)
+                    yield from snapshot(native, name, start, load_id)
                     mark_snapshot_done(schema_name, name)
 
         # A new table's snapshot substitutes for its old log window. Reading that
@@ -185,12 +188,16 @@ def replication_resource(
             # An undecided transaction can keep the resume point before the snapshot boundary.
             return
         for name in sorted(new):
-            yield from snapshot(name, stop, load_id)
+            yield from snapshot(native, name, stop, load_id)
             mark_snapshot_done(schema_name, name)
         state["tables"] = table_names
         for name in sorted(replace):
-            yield from snapshot(name, stop, load_id, replace=True)
+            yield from snapshot(native, name, stop, load_id, replace=True)
             clear_resnapshot(state, name)
+
+    def batches() -> Iterator[DataItemWithMeta]:
+        with connection_scope() as connection:
+            yield from _batches(connection)
 
     return dlt.resource(batches, name=CDC_RESOURCE_NAME)
 

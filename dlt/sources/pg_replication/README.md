@@ -16,6 +16,28 @@ The source is named `pg_replication` and exposes a single dlt resource named `cd
 
 Set `SOURCES__PG_REPLICATION__CREDENTIALS` to your PostgreSQL connection URL through your environment or secret manager. For example, `postgresql://replicator:<password>@db.example.com:5432/sales`.
 
+For Cloud SQL for PostgreSQL, set `cloud_sql` as well. The source starts a native cdcx loopback bridge for the primary database and replaces the URL host and port with the bridge endpoint; database username, password, and non-transport query options remain in your credentials. The worker must have Google Application Default Credentials with Cloud SQL Admin and login permissions, plus network access to the selected IP type.
+
+```python
+from dlt.sources.pg_replication import CloudSqlConfiguration, pg_replication
+
+pipeline.run(
+    pg_replication(
+        schema_name="public",
+        publication_name="orders_pub",
+        slot_name="orders_slot",
+        include_tables=["orders"],
+        cloud_sql=CloudSqlConfiguration(
+            instance="project:region:instance",
+            ip_type="private",
+        ),
+    ),
+    loader_file_format="parquet",
+)
+```
+
+For IAM database authentication, set `iam_database_authentication=True`, omit the database password, and use the matching IAM database username. Cloud SQL logical decoding, publications, slots, and replication grants are still required. `snapshot_credentials` is not routed through the primary Cloud SQL bridge; provide its direct or proxy URL separately. Cloud SQL support requires cdcx `202612.23.0` or newer with `cdcx.cloud_sql.CloudSqlBridge`; the native bridge listens on loopback without client authentication, so run it only in a trusted worker or container namespace. Unsupported Cloud SQL instances with Common Name-only certificates, private service connect, or custom CA modes require Google's Cloud SQL Auth Proxy instead.
+
 ```python
 import dlt
 from dlt.sources.pg_replication import pg_replication

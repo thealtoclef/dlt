@@ -1179,14 +1179,14 @@ wheels = [
 
 [[package]]
 name = "cdcx"
-version = "202612.22.0"
+version = "202612.23.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pyarrow" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f1/f8/07bc76291de77d511fd2eb51012ccbeda1822abf0243aae15024fc723640/cdcx-202612.22.0.tar.gz", hash = "sha256:efd40bc379296a83f69460328ba3a6a5d6bf5ed4c46b9e16aa48bf3baf665d1e", size = 334293, upload-time = "2026-12-22T07:15:52.756Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/40/cc/c34ef1d3a9ffdef754c4b23d07683184ada8974858749bfb31230a7f4547/cdcx-202612.23.0.tar.gz", hash = "sha256:4034f13d64b83eb787c53e99dd4cfb987bea565862886794144188c10a62462f", size = 342563, upload-time = "2026-12-23T04:14:17.052Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7c/13/3be2890a5ed67d63c1a9b4c1b2f6872bcba61565ae8dca98ff370eef4039/cdcx-202612.22.0-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:4cb1fd5b45bf5f8050539c352c0a181d0b8048217b7f8c2658298b1d0700b3ee", size = 18407641, upload-time = "2026-12-22T07:15:50.461Z" },
+    { url = "https://files.pythonhosted.org/packages/43/79/d68fbda62ef159c671b5dd9f400454f00a674c0aa53ae7f2a23cc8e872fb/cdcx-202612.23.0-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:3cbbcfb1f326a54d5dfba4895d6a62a3e3291766617a7589aa43371ba12240a9", size = 18842494, upload-time = "2026-12-23T04:14:14.057Z" },
 ]
 
 [[package]]
@@ -2773,8 +2773,8 @@ requires-dist = [
     { name = "botocore", marker = "extra == 'athena'", specifier = ">=1.28" },
     { name = "botocore", marker = "extra == 'filesystem'", specifier = ">=1.28" },
     { name = "botocore", marker = "extra == 's3'", specifier = ">=1.28" },
-    { name = "cdcx", marker = "python_full_version >= '3.11' and extra == 'mysql-replication'" },
-    { name = "cdcx", marker = "python_full_version >= '3.11' and extra == 'pg-replication'" },
+    { name = "cdcx", marker = "python_full_version >= '3.11' and extra == 'mysql-replication'", specifier = ">=202612.23.0" },
+    { name = "cdcx", marker = "python_full_version >= '3.11' and extra == 'pg-replication'", specifier = ">=202612.23.0" },
     { name = "click", specifier = ">=7.1" },
     { name = "clickhouse-connect", marker = "extra == 'clickhouse'", specifier = ">=0.7.7" },
     { name = "clickhouse-driver", marker = "extra == 'clickhouse'", specifier = ">=0.2.7" },
