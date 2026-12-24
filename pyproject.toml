@@ -233,6 +233,12 @@ dbml = [
     "pydbml"
 ]
 
+# bundled sources of the fork (dlt-core)
+replication = [
+    "cdcx>=202612.24.1; python_version >= '3.11'",
+    "pyarrow>=19.0.0",
+]
+
 # GitHub App authentication signs an App JWT to request an opaque installation token
 github = [
     "pyjwt[crypto]>=2.13",
