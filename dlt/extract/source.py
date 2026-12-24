@@ -9,6 +9,7 @@ from typing import (
     Iterable,
     Generator,
     List,
+    Mapping,
     Optional,
     Sequence,
     Tuple,
@@ -544,6 +545,55 @@ class DltSource(Iterable[TDataItem]):
         """A convenience method to select one of more resources to be loaded. Returns a clone of the original source with the specified resources selected."""
         source = self.clone()
         source._resources.select(*resource_names)
+        return source
+
+    def with_resource_names(self, renames: Mapping[str, str]) -> "DltSource":
+        """Returns a cloned source with resources explicitly renamed.
+
+        Renaming changes each resource's state key and default table name. The original source is
+        not modified. Existing state saved under an old resource name is not resumed under the new
+        name.
+
+        Args:
+            renames (Mapping[str, str]): Mapping of existing resource names to new names.
+
+        Returns:
+            DltSource: A cloned source with the requested resource names.
+
+        Raises:
+            ResourcesNotFoundError: If a source resource name is not found.
+            ValueError: If a new name is empty or collides with another resource name.
+        """
+        source = self.clone()
+        if not renames:
+            return source
+        renames = dict(renames)
+        resource_names = list(source.resources.keys())
+        if missing := set(renames).difference(resource_names):
+            raise ResourcesNotFoundError(self.name, set(resource_names), set(renames))
+        for new_name in renames.values():
+            if not isinstance(new_name, str) or not new_name.strip():
+                raise ValueError("Resource names must be non-empty strings")
+        if len(set(renames.values())) != len(renames):
+            raise ValueError("Renamed resources must have distinct names")
+
+        pipe_names = [pipe.name for pipe in source._resources._cloned_pairs.values()]
+        unmapped_names = {name for name in pipe_names if name not in renames}
+        collisions = set(renames.values()).intersection(unmapped_names)
+        if collisions:
+            raise ValueError(
+                f"Resource names {sorted(collisions)} are already used in source `{self.name}`"
+            )
+
+        for pipe in source._resources._cloned_pairs.values():
+            if pipe.name in renames:
+                pipe.name = renames[pipe.name]
+        renamed_resources = [
+            (renames.get(name, name), resource) for name, resource in source._resources.items()
+        ]
+        source._resources.clear()
+        for name, resource in renamed_resources:
+            dict.__setitem__(source._resources, name, resource)
         return source
 
     def decompose(self, strategy: TDecompositionStrategy) -> List["DltSource"]:
