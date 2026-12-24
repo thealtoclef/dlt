@@ -411,8 +411,8 @@ def test_arrow_type_coercion() -> None:
 
 
 def test_exception_for_unsupported_arrow_type() -> None:
-    # arrow type `duration` is currently unsupported by dlt
-    obj = pa.duration("s")
+    # arrow type `run_end_encoded` is currently unsupported by dlt
+    obj = pa.run_end_encoded(pa.int32(), pa.string())
     # error on type conversion
     with pytest.raises(UnsupportedArrowTypeException):
         get_column_type_from_py_arrow(obj)
@@ -422,7 +422,7 @@ def test_exception_for_schema_with_unsupported_arrow_type() -> None:
     table = pa.table(
         {
             "col1": pa.array([1, 2], type=pa.int32()),
-            "col2": pa.array([timedelta(days=1), timedelta(days=2)], type=pa.duration("s")),
+            "col2": pa.compute.run_end_encode(pa.array(["a", "a"])),
         }
     )
 
@@ -431,7 +431,7 @@ def test_exception_for_schema_with_unsupported_arrow_type() -> None:
         py_arrow_to_table_schema_columns(table.schema)
 
     (msg,) = excinfo.value.args
-    assert "duration" in msg
+    assert "run_end_encoded" in msg
     assert "col2" in msg
 
 
@@ -938,3 +938,16 @@ def test_open_local_arrow_dataset_types(tmp_path: Path) -> None:
         open_local_arrow_dataset([int64, text])
     # load jobs fail instead of being retried
     assert isinstance(ex_info.value, TerminalException)
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    [pa.month_day_nano_interval(), pa.duration("s"), pa.duration("ns")],
+    ids=["interval", "duration-s", "duration-ns"],
+)
+def test_interval_and_duration_types_to_columns(dtype: pa.DataType) -> None:
+    assert get_column_type_from_py_arrow(dtype) == {"data_type": "text"}
+    # nested values are described as the strings they are written as
+    nested = get_column_type_from_py_arrow(pa.list_(dtype))
+    assert nested["data_type"] == "json"
+    assert deserialize_type(nested["x-nested-type"]) == pa.list_(pa.string())  # type: ignore[typeddict-item]

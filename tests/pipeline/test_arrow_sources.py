@@ -1,5 +1,5 @@
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
@@ -1087,3 +1087,32 @@ def test_load_decimal_hinted_opaque_nan_fails_naming_column() -> None:
     assert isinstance(py_ex.value.__context__, ArrowDecimalConversionException)
     assert py_ex.value.__context__.column_name == "amount"
     assert py_ex.value.__context__.value == "NaN"
+
+
+@pytest.mark.parametrize("loader_file_format", [None, "parquet"], ids=["default", "parquet"])
+def test_load_arrow_intervals_and_durations(
+    loader_file_format: Optional[TLoaderFileFormat],
+) -> None:
+    interval = pa.month_day_nano_interval()
+    table = pa.table(
+        {
+            "id": pa.array([1, 2], type=pa.int64()),
+            "duration": pa.array([pa.MonthDayNano([1, -2, 3_500_000_000]), None], type=interval),
+            "durations": pa.array([[pa.MonthDayNano([0, 1, 0])], None], type=pa.list_(interval)),
+            "elapsed": pa.array([timedelta(days=1, seconds=61, microseconds=5), None]),
+        }
+    )
+
+    pipeline = dlt.pipeline("arrow_" + uniq_id(), destination="duckdb")
+    pipeline.run(table, table_name="iv", loader_file_format=loader_file_format)
+
+    columns = pipeline.default_schema.get_table_columns("iv")
+    assert columns["duration"]["data_type"] == "text"
+    assert columns["durations"]["data_type"] == "json"
+    assert columns["elapsed"]["data_type"] == "text"
+    with pipeline.sql_client() as client:
+        rows = client.execute_sql("SELECT duration, durations, elapsed FROM iv ORDER BY id")
+    assert rows[0][0] == "P1M-2DT3.5S"
+    assert json.loads(rows[0][1]) == ["P0M1DT0S"]
+    assert rows[0][2] == "PT86461.000005S"
+    assert rows[1] == (None, None, None)

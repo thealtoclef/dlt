@@ -236,19 +236,21 @@ Note that **duckdb** and **pyarrow** methods will generate [nested types](#loadi
 
 The Arrow data types are translated to dlt data types as follows:
 
-| Arrow type        | dlt type    | Notes                                                      |
-| ----------------- | ----------- | ---------------------------------------------------------- |
-| `string`          | `text`      |                                                            |
-| `float`/`double`  | `double`    |                                                            |
-| `boolean`         | `bool`      |                                                            |
-| `timestamp`       | `timestamp` | Precision is determined by the unit of the timestamp.      |
-| `date`            | `date`      |                                                            |
-| `time<bit_width>` | `time`      | Precision is determined by the unit of the time.           |
-| `int<bit_width>`  | `bigint`    | Precision is determined by the bit width.                  |
-| `binary`          | `binary`    |                                                            |
-| `decimal`         | `decimal`   | Precision and scale are determined by the type properties. |
-| `struct`          | `json`      |                                                            |
-|                   |             |                                                            |
+| Arrow type                | dlt type    | Notes                                                                     |
+| ------------------------- | ----------- | ------------------------------------------------------------------------- |
+| `string`                  | `text`      |                                                                           |
+| `float`/`double`          | `double`    |                                                                           |
+| `boolean`                 | `bool`      |                                                                           |
+| `timestamp`               | `timestamp` | Precision is determined by the unit of the timestamp.                     |
+| `date`                    | `date`      |                                                                           |
+| `time<bit_width>`         | `time`      | Precision is determined by the unit of the time.                          |
+| `int<bit_width>`          | `bigint`    | Precision is determined by the bit width.                                 |
+| `binary`                  | `binary`    |                                                                           |
+| `decimal`                 | `decimal`   | Precision and scale are determined by the type properties.                |
+| `struct`                  | `json`      |                                                                           |
+| `month_day_nano_interval` | `text`      | ISO 8601 duration with exact months, days and seconds, ie. `P1M-2DT3.5S`. |
+| `duration`                | `text`      | ISO 8601 duration with exact seconds, ie. `PT90061.000005S`.              |
+|                           |             |                                                                           |
 
 ## Loading nested types
 

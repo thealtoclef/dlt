@@ -952,3 +952,117 @@ def test_normalize_opaque_numeric_hinted_text_keeps_text() -> None:
 
     assert result.schema.field("amount").type == pa.string()
     assert result.to_pydict() == {"amount": ["NaN", "-1.50", None]}
+
+
+INT32_MAX, INT64_MAX = 2**31 - 1, 2**63 - 1
+
+
+@pytest.mark.parametrize("item_type", ["table", "batch"])
+def test_normalize_intervals_to_iso8601(item_type: str) -> None:
+    interval = pa.month_day_nano_interval()
+    mdn = pa.MonthDayNano
+    item = pa.table(
+        {
+            "duration": pa.array(
+                [
+                    mdn([1, 2, 3_600_500_000_000]),
+                    None,
+                    mdn([-1, 0, -500]),
+                    mdn([14, -3, -86_400_000_000_001]),
+                    mdn([0, 0, 0]),
+                    mdn([INT32_MAX, INT32_MAX, INT64_MAX]),
+                    mdn([-INT32_MAX - 1, -INT32_MAX - 1, -INT64_MAX - 1]),
+                ],
+                type=interval,
+            ),
+            "durations": pa.array(
+                [[mdn([0, 1, 1_000_000_000]), None], None, [], None, None, None, None],
+                type=pa.list_(interval),
+            ),
+        }
+    )
+    if item_type == "batch":
+        item = item.to_batches()[0]
+    else:
+        # sliced chunks keep their offsets into the interval buffers
+        item = pa.concat_tables([item.slice(0, 3), item.slice(3)])
+        assert item.column("duration").num_chunks == 2
+    columns = py_arrow_to_table_schema_columns(item.schema)
+    assert columns["duration"]["data_type"] == "text"
+    assert columns["durations"]["data_type"] == "json"
+
+    result = _normalize(item, list(columns.values()))
+
+    assert result.schema.field("duration").type == pa.string()
+    assert result.schema.field("durations").type == pa.list_(pa.string())
+    assert result.to_pydict() == {
+        "duration": [
+            "P1M2DT3600.5S",
+            None,
+            "P-1M0DT-0.0000005S",
+            "P14M-3DT-86400.000000001S",
+            "P0M0DT0S",
+            "infinity",
+            "-infinity",
+        ],
+        "durations": [["P0M1DT1S", None], None, [], None, None, None, None],
+    }
+
+
+def test_normalize_nested_intervals_to_iso8601() -> None:
+    interval = pa.month_day_nano_interval()
+    one_month = pa.MonthDayNano([1, 0, 0])
+    item = pa.table(
+        {
+            "s": pa.array(
+                [None, {"d": one_month, "n": 1}, {"d": None, "n": 2}],
+                type=pa.struct([("d", interval), ("n", pa.int64())]),
+            ),
+            "m": pa.array([[("k", one_month)], None, []], type=pa.map_(pa.string(), interval)),
+            "f": pa.array([[one_month, None], None, [None, None]], type=pa.list_(interval, 2)),
+            "l": pa.array([[one_month], None, [None]], type=pa.large_list(interval)),
+        }
+    ).slice(1)
+    columns = py_arrow_to_table_schema_columns(item.schema)
+
+    result = _normalize(item, list(columns.values()))
+
+    assert result.to_pydict() == {
+        "s": [{"d": "P1M0DT0S", "n": 1}, {"d": None, "n": 2}],
+        "m": [None, []],
+        "f": [None, [None, None]],
+        "l": [None, [None]],
+    }
+    assert pa.types.is_map(result.schema.field("m").type)
+
+
+INT64_MIN = -(2**63)
+
+
+@pytest.mark.parametrize(
+    "unit,values,expected",
+    [
+        ("s", [90061, -1, 0, INT64_MIN], ["PT90061S", "PT-1S", "PT0S", "PT-9223372036854775808S"]),
+        ("ms", [1500, -1, 2000], ["PT1.5S", "PT-0.001S", "PT2S"]),
+        ("us", [90061000005, -500000], ["PT90061.000005S", "PT-0.5S"]),
+        ("ns", [1, INT64_MAX], ["PT0.000000001S", "PT9223372036.854775807S"]),
+    ],
+    ids=["seconds", "milliseconds", "microseconds", "nanoseconds"],
+)
+def test_normalize_durations_to_iso8601(unit: str, values: List[int], expected: List[str]) -> None:
+    dtype = pa.duration(unit)
+    item = pa.table(
+        {
+            "duration": pa.array(values + [None], type=dtype),
+            "durations": pa.array([values, None] + [[]] * (len(values) - 1), type=pa.list_(dtype)),
+        }
+    )
+    columns = py_arrow_to_table_schema_columns(item.schema)
+    assert columns["duration"]["data_type"] == "text"
+
+    result = _normalize(item, list(columns.values()))
+
+    assert result.to_pydict() == {
+        "duration": expected + [None],
+        "durations": [expected, None] + [[]] * (len(values) - 1),
+    }

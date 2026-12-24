@@ -398,6 +398,9 @@ def get_column_type_from_py_arrow(dtype: pyarrow.DataType) -> TColumnType:
         return dict(data_type="binary")
     elif pyarrow.types.is_decimal(dtype):
         return dict(data_type="decimal", precision=dtype.precision, scale=dtype.scale)
+    elif is_arrow_interval_or_duration(dtype):
+        # written as ISO 8601 durations, see `convert_intervals_and_durations_to_iso8601`
+        return dict(data_type="text")
     elif pyarrow.types.is_nested(dtype):
         return get_nested_column_type_from_py_arrow(dtype)
     elif pyarrow.types.is_dictionary(dtype):
@@ -460,6 +463,170 @@ def _extension_column_to_plain(
     return uuid_to_string(arrow_column) if is_uuid else arrow_column.storage
 
 
+def is_arrow_interval_or_duration(dtype: pyarrow.DataType) -> bool:
+    return bool(pyarrow.types.is_interval(dtype) or pyarrow.types.is_duration(dtype))
+
+
+def contains_arrow_interval_or_duration(dtype: pyarrow.DataType) -> bool:
+    """Tells if `dtype` is an Arrow interval or duration, or a nested type with one inside."""
+    if is_arrow_interval_or_duration(dtype):
+        return True
+    return any(
+        contains_arrow_interval_or_duration(dtype.field(i).type) for i in range(dtype.num_fields)
+    )
+
+
+def replace_interval_or_duration_with_string(dtype: pyarrow.DataType) -> pyarrow.DataType:
+    """Returns `dtype` with each Arrow interval and duration, also nested ones, replaced by `string`."""
+    if not contains_arrow_interval_or_duration(dtype):
+        return dtype
+    if is_arrow_interval_or_duration(dtype):
+        return pyarrow.string()
+    if pyarrow.types.is_list(dtype):
+        return pyarrow.list_(_replace_interval_or_duration_in_field(dtype.value_field))
+    if pyarrow.types.is_large_list(dtype):
+        return pyarrow.large_list(_replace_interval_or_duration_in_field(dtype.value_field))
+    if pyarrow.types.is_fixed_size_list(dtype):
+        return pyarrow.list_(
+            _replace_interval_or_duration_in_field(dtype.value_field), dtype.list_size
+        )
+    if pyarrow.types.is_map(dtype):
+        return pyarrow.map_(
+            _replace_interval_or_duration_in_field(dtype.key_field),
+            _replace_interval_or_duration_in_field(dtype.item_field),
+            keys_sorted=dtype.keys_sorted,
+        )
+    if pyarrow.types.is_struct(dtype):
+        return pyarrow.struct([_replace_interval_or_duration_in_field(field) for field in dtype])
+    raise UnsupportedArrowTypeException(arrow_type=dtype)
+
+
+def _replace_interval_or_duration_in_field(field: pyarrow.Field) -> pyarrow.Field:
+    return field.with_type(replace_interval_or_duration_with_string(field.type))
+
+
+def convert_intervals_and_durations_to_iso8601(
+    arrow_column: Union[pyarrow.Array, pyarrow.ChunkedArray],
+) -> Union[pyarrow.Array, pyarrow.ChunkedArray]:
+    """Converts Arrow intervals and durations, also nested ones, to ISO 8601 duration strings.
+
+    Interval months, days and nanoseconds are kept exact and keep their own signs, ie. `P1M-2DT3.5S`.
+    PostgreSQL `infinity` and `-infinity` intervals are written as `infinity` and `-infinity`.
+    Durations are written as exact seconds in the precision of their unit, ie. `PT-90061.000005S`.
+    """
+    if isinstance(arrow_column, pyarrow.ChunkedArray):
+        return pyarrow.chunked_array(
+            [convert_intervals_and_durations_to_iso8601(chunk) for chunk in arrow_column.chunks],
+            type=replace_interval_or_duration_with_string(arrow_column.type),
+        )
+    dtype = arrow_column.type
+    if not contains_arrow_interval_or_duration(dtype):
+        return arrow_column
+    if pyarrow.types.is_interval(dtype):
+        return _convert_interval_array_to_iso8601(arrow_column)
+    if pyarrow.types.is_duration(dtype):
+        return _convert_duration_array_to_iso8601(arrow_column)
+    new_type = replace_interval_or_duration_with_string(dtype)
+    if pyarrow.types.is_struct(dtype):
+        return pyarrow.StructArray.from_arrays(
+            [
+                convert_intervals_and_durations_to_iso8601(arrow_column.field(i))
+                for i in range(dtype.num_fields)
+            ],
+            fields=list(new_type),
+            mask=arrow_column.is_null() if arrow_column.null_count else None,
+        )
+    # list-like arrays keep their validity and offsets, only the unsliced values are converted
+    own_buffers_count = 1 if pyarrow.types.is_fixed_size_list(dtype) else 2
+    return pyarrow.Array.from_buffers(
+        new_type,
+        len(arrow_column),
+        arrow_column.buffers()[:own_buffers_count],
+        null_count=arrow_column.null_count,
+        offset=arrow_column.offset,
+        children=[convert_intervals_and_durations_to_iso8601(arrow_column.values)],
+    )
+
+
+def _format_iso8601_seconds(values: pyarrow.Array, fraction_digits: int) -> pyarrow.Array:
+    """Formats integer counts of `10**-fraction_digits` seconds as exact decimal seconds."""
+    sign = pyarrow.compute.if_else(pyarrow.compute.less(values, 0), "-", "")
+    if fraction_digits == 0:
+        seconds, fraction_text = values, ""
+    else:
+        units_per_second = 10**fraction_digits
+        # integer division truncates toward zero so seconds and fraction share the sign
+        seconds = pyarrow.compute.divide(values, units_per_second)
+        fraction = pyarrow.compute.subtract(
+            values, pyarrow.compute.multiply(seconds, units_per_second)
+        )
+        fraction_text = pyarrow.compute.replace_substring_regex(
+            pyarrow.compute.binary_join_element_wise(
+                ".",
+                pyarrow.compute.utf8_lpad(
+                    pyarrow.compute.abs(fraction).cast(pyarrow.string()), fraction_digits, "0"
+                ),
+                "",
+            ),
+            pattern=r"\.?0+$",
+            replacement="",
+        )
+    # unsigned so that the absolute value of the int64 minimum does not wrap
+    whole_text = (
+        pyarrow.compute.abs(seconds).cast(pyarrow.uint64(), safe=False).cast(pyarrow.string())
+    )
+    return pyarrow.compute.binary_join_element_wise(sign, whole_text, fraction_text, "")
+
+
+def _convert_duration_array_to_iso8601(arrow_column: pyarrow.Array) -> pyarrow.Array:
+    fraction_digits = {"s": 0, "ms": 3, "us": 6, "ns": 9}[arrow_column.type.unit]
+    seconds_text = _format_iso8601_seconds(arrow_column.cast(pyarrow.int64()), fraction_digits)
+    return pyarrow.compute.binary_join_element_wise("PT", seconds_text, "S", "")
+
+
+def _convert_interval_array_to_iso8601(arrow_column: pyarrow.Array) -> pyarrow.Array:
+    if len(arrow_column) == 0:
+        return pyarrow.array([], type=pyarrow.string())
+    # each value is int32 months, int32 days and int64 nanoseconds
+    values_buffer = arrow_column.buffers()[1]
+    values_count = len(arrow_column) + arrow_column.offset
+    as_int32 = pyarrow.FixedSizeListArray.from_arrays(
+        pyarrow.Array.from_buffers(pyarrow.int32(), 4 * values_count, [None, values_buffer]), 4
+    ).slice(arrow_column.offset, len(arrow_column))
+    as_int64 = pyarrow.FixedSizeListArray.from_arrays(
+        pyarrow.Array.from_buffers(pyarrow.int64(), 2 * values_count, [None, values_buffer]), 2
+    ).slice(arrow_column.offset, len(arrow_column))
+    months = pyarrow.compute.list_element(as_int32, 0)
+    days = pyarrow.compute.list_element(as_int32, 1)
+    nanoseconds = pyarrow.compute.list_element(as_int64, 1)
+
+    duration = pyarrow.compute.binary_join_element_wise(
+        "P",
+        months.cast(pyarrow.string()),
+        "M",
+        days.cast(pyarrow.string()),
+        "DT",
+        _format_iso8601_seconds(nanoseconds, 9),
+        "S",
+        "",
+    )
+    for sentinel, text in (
+        ((2**31 - 1, 2**63 - 1), "infinity"),
+        ((-(2**31), -(2**63)), "-infinity"),
+    ):
+        is_sentinel = pyarrow.compute.and_(
+            pyarrow.compute.and_(
+                pyarrow.compute.equal(months, pyarrow.scalar(sentinel[0], pyarrow.int32())),
+                pyarrow.compute.equal(days, pyarrow.scalar(sentinel[0], pyarrow.int32())),
+            ),
+            pyarrow.compute.equal(nanoseconds, pyarrow.scalar(sentinel[1], pyarrow.int64())),
+        )
+        duration = pyarrow.compute.if_else(is_sentinel, text, duration)
+    return pyarrow.compute.if_else(
+        pyarrow.compute.is_valid(arrow_column), duration, pyarrow.scalar(None, pyarrow.string())
+    )
+
+
 def py_arrow_to_table_schema_columns(schema: pyarrow.Schema) -> TTableSchemaColumns:
     """Convert a PyArrow schema to a table schema columns dict.
 
@@ -490,7 +657,8 @@ def get_nested_column_type_from_py_arrow(dtype: pyarrow.DataType) -> TColumnType
     """Creates `json` dlt data type with nested type structure in `x-nested-type` hint.
     Currently the only recognized nested type format is arrow-ipc
     """
-    return {"data_type": "json", "x-nested-type": serialize_type(dtype)}  # type: ignore[typeddict-unknown-key]
+    nested_type = serialize_type(replace_interval_or_duration_with_string(dtype))
+    return {"data_type": "json", "x-nested-type": nested_type}  # type: ignore[typeddict-unknown-key]
 
 
 def serialize_type(dtype: pyarrow.DataType) -> str:
@@ -758,7 +926,9 @@ def should_normalize_py_arrow_item_column(
     tz: str = None,
     caps: DestinationCapabilitiesContext = None,
 ) -> bool:
-    if isinstance(arrow_type, pyarrow.BaseExtensionType):
+    if isinstance(arrow_type, pyarrow.BaseExtensionType) or contains_arrow_interval_or_duration(
+        arrow_type
+    ):
         return True
     if not pyarrow.types.is_timestamp(arrow_type):
         return column.get("data_type") == "decimal" and _is_arrow_string(arrow_type)
@@ -775,11 +945,14 @@ def normalize_py_arrow_item_column(
     tz: str = None,
     caps: DestinationCapabilitiesContext = None,
 ) -> Tuple[pyarrow.DataType, Union[pyarrow.Array, pyarrow.ChunkedArray]]:
-    """Normalize extension storage, decimal-hinted strings, and timestamp timezones."""
+    """Normalize extension storage, intervals, durations, decimal-hinted strings, and timestamp timezones."""
     tz = tz or get_context_timezone_name()
     if isinstance(arrow_type, pyarrow.BaseExtensionType):
         arrow_column = _extension_column_to_plain(arrow_type, arrow_column)
         arrow_type = arrow_column.type
+    if contains_arrow_interval_or_duration(arrow_type):
+        arrow_column = convert_intervals_and_durations_to_iso8601(arrow_column)
+        return arrow_column.type, arrow_column
     if not should_normalize_py_arrow_item_column(column, arrow_type, tz, caps):
         return arrow_type, arrow_column
     if _is_arrow_string(arrow_type):
