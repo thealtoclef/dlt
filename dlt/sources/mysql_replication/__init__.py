@@ -11,11 +11,16 @@ from dlt.sources.helpers.replication.cdcx import (
     missing_cdcx,
     replication_resource,
 )
+from dlt.sources.helpers.replication.cloud_sql import (
+    CloudSqlConfiguration,
+    cloud_sql_connection,
+    validate_cloud_sql_config,
+)
 from dlt.sources.helpers.replication.exceptions import DataLossError
 from dlt.sources.helpers.replication.hints import TWriteDispositionArg, resolve_write_disposition
 from dlt.sources.helpers.replication.tables import select_discovered_tables
 
-__all__ = ["DataLossError", "mysql_replication"]
+__all__ = ["CloudSqlConfiguration", "DataLossError", "mysql_replication"]
 
 
 @dlt.source
@@ -32,6 +37,7 @@ def mysql_replication(
     reset: bool = False,
     write_mode: Optional[Literal["merge", "append-only"]] = None,
     position_kind: Literal["file", "gtid"] = "file",
+    cloud_sql: Optional[CloudSqlConfiguration] = None,
 ) -> List[DltResource]:
     """Read MySQL snapshots and binlog changes as Arrow with cdcx.
 
@@ -48,19 +54,19 @@ def mysql_replication(
         reset (bool): Start from the current binlog position and repeat initial snapshots, if enabled.
         write_mode: Deprecated spelling of `write_disposition`.
         position_kind: Cursor format for a new or reset run. Resumes use the stored format.
+        cloud_sql: Optional Cloud SQL transport settings. Uses Google Application Default Credentials.
 
     Returns:
         List[DltResource]: The Arrow replication resource.
     """
+    cloud_sql_config = validate_cloud_sql_config(cloud_sql)
     try:
         from cdcx import mysql
         from cdcx.mysql import discover_tables
     except ImportError as ex:
         raise missing_cdcx("mysql_replication") from ex
 
-    connection = credentials.to_native_representation()
-
-    def select_tables(enrolled: Set[str]) -> List[str]:
+    def select_tables(connection: str, enrolled: Set[str]) -> List[str]:
         return select_discovered_tables(
             discover_tables(connection=connection, schema=schema_name),
             schema_name,
@@ -68,29 +74,6 @@ def mysql_replication(
             include_tables,
             exclude_tables,
             enrolled,
-        )
-
-    def initial(_tables: List[Tuple[str, str]]) -> str:
-        return mysql.current_position(connection=connection, kind=position_kind)
-
-    def current(start: str) -> str:
-        kind = "gtid" if start.startswith("gtid:") else "file"
-        return mysql.current_position(connection=connection, kind=kind)
-
-    def snapshot(table: Tuple[str, str], _position: str) -> Iterator[pa.RecordBatch]:
-        for chunk in mysql.plan_snapshot(connection=connection, table=table):
-            yield from mysql.snapshot(connection=connection, chunk=chunk, batch_rows=batch_size)
-
-    def changes(
-        tables: List[Tuple[str, str]], start: str, stop: str, stored: Optional[str]
-    ) -> ChangeStream:
-        return mysql.read(
-            connection=connection,
-            tables=tables,
-            start=start,
-            stop=stop,
-            server_id=server_id,
-            batch_rows=batch_size,
         )
 
     def legacy_position(state: Dict[str, Any]) -> Optional[str]:
@@ -103,14 +86,46 @@ def mysql_replication(
                 return f"file:{log_file}:{offset}"
         return None
 
+    def native_factory(connection: str, _snapshot_connection: Optional[str]) -> NativeReplication:
+        def initial(_tables: List[Tuple[str, str]]) -> str:
+            return mysql.current_position(connection=connection, kind=position_kind)
+
+        def current(start: str) -> str:
+            kind: Literal["file", "gtid"] = "gtid" if start.startswith("gtid:") else "file"
+            return mysql.current_position(connection=connection, kind=kind)
+
+        def snapshot(table: Tuple[str, str], _position: str) -> Iterator[pa.RecordBatch]:
+            for chunk in mysql.plan_snapshot(connection=connection, table=table):
+                yield from mysql.snapshot(connection=connection, chunk=chunk, batch_rows=batch_size)
+
+        def changes(
+            tables: List[Tuple[str, str]], start: str, stop: str, stored: Optional[str]
+        ) -> ChangeStream:
+            return mysql.read(
+                connection=connection,
+                tables=tables,
+                start=start,
+                stop=stop,
+                server_id=server_id,
+                batch_rows=batch_size,
+            )
+
+        return NativeReplication(current, initial, snapshot, changes, legacy_position)
+
     return [
         replication_resource(
-            NativeReplication(current, initial, snapshot, changes, legacy_position),
+            native_factory,
             schema_name,
             select_tables,
             columns or {},
             initial_snapshots,
             resolve_write_disposition(write_disposition, write_mode),
             reset,
+            lambda: cloud_sql_connection(
+                credentials,
+                cloud_sql_config,
+                engine="mysql",
+                source="mysql_replication",
+            ),
         )
     ]
