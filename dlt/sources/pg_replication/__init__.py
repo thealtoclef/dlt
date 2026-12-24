@@ -1,0 +1,137 @@
+from typing import Any, Dict, Iterator, List, Literal, Optional, Set, Tuple, Union
+
+import dlt
+from dlt.common.libs.pyarrow import pyarrow as pa
+from dlt.common.schema.typing import TTableSchemaColumns
+from dlt.extract import DltResource
+from dlt.sources.credentials import ConnectionStringCredentials
+from dlt.sources.helpers.replication.cdcx import (
+    ChangeStream,
+    NativeReplication,
+    missing_cdcx,
+    replication_resource,
+)
+from dlt.sources.helpers.replication.exceptions import DataLossError
+from dlt.sources.helpers.replication.hints import TWriteDispositionArg, resolve_write_disposition
+from dlt.sources.helpers.replication.tables import select_discovered_tables
+
+__all__ = ["DataLossError", "pg_replication"]
+
+
+@dlt.source
+def pg_replication(
+    credentials: ConnectionStringCredentials = dlt.secrets.value,
+    schema_name: str = dlt.config.value,
+    publication_name: str = dlt.config.value,
+    slot_name: str = dlt.config.value,
+    include_tables: Optional[Union[str, List[str]]] = None,
+    exclude_tables: Optional[Union[str, List[str]]] = None,
+    columns: Optional[Dict[str, TTableSchemaColumns]] = None,
+    reset: bool = False,
+    initial_snapshots: bool = True,
+    batch_size: int = 10_000,
+    write_disposition: TWriteDispositionArg = "merge",
+    flush_slot: bool = True,
+    write_mode: Optional[Literal["merge", "append-only"]] = None,
+    slot_wait: float = 5.0,
+    snapshot_credentials: Optional[ConnectionStringCredentials] = None,
+    snapshot_position_wait: float = 30.0,
+) -> List[DltResource]:
+    """Read PostgreSQL snapshots and logical replication as Arrow with cdcx.
+
+    Args:
+        credentials (ConnectionStringCredentials): PostgreSQL connection credentials.
+        schema_name (str): Schema from which to select published tables.
+        publication_name (str): Existing publication defining the source tables. dlt never alters it.
+        slot_name (str): Logical replication slot. cdcx prepares it if absent.
+        include_tables: Glob patterns for tables to include.
+        exclude_tables: Glob patterns applied after inclusion.
+        columns: dlt column hints per table.
+        reset (bool): Start from the current WAL position and repeat initial snapshots, if enabled.
+        initial_snapshots (bool): Backfill selected tables before reading their changes.
+        batch_size (int): Target Arrow batch size in rows.
+        write_disposition: Merge by row identity, or append change events.
+        flush_slot (bool): Allow PostgreSQL to discard WAL up to the previously stored position.
+        write_mode: Deprecated spelling of `write_disposition`.
+        slot_wait (float): Seconds to wait for another reader to release the slot.
+        snapshot_credentials (ConnectionStringCredentials): Optional physical standby for snapshots.
+        snapshot_position_wait (float): Seconds a standby snapshot waits for WAL replay.
+
+    Returns:
+        List[DltResource]: The Arrow replication resource.
+    """
+    try:
+        from cdcx import postgres
+        from cdcx.postgres import discover_tables
+    except ImportError as ex:
+        raise missing_cdcx("pg_replication") from ex
+
+    connection = credentials.to_native_representation()
+    snapshot_connection = (
+        snapshot_credentials.to_native_representation() if snapshot_credentials else connection
+    )
+
+    def select_tables(enrolled: Set[str]) -> List[str]:
+        return select_discovered_tables(
+            discover_tables(connection=connection, publication=publication_name),
+            schema_name,
+            f"PostgreSQL publication {publication_name!r}, schema {schema_name!r}",
+            include_tables,
+            exclude_tables,
+            enrolled,
+        )
+
+    def prepare(tables: List[Tuple[str, str]]) -> str:
+        prepared = postgres.prepare(
+            connection=connection, slot=slot_name, publication=publication_name, tables=tables
+        )
+        return postgres.current_position(connection) if reset else prepared
+
+    def snapshot(table: Tuple[str, str], position: str) -> Iterator[pa.RecordBatch]:
+        for chunk in postgres.plan_snapshot(
+            connection=snapshot_connection,
+            table=table,
+            position=position,
+            position_wait=snapshot_position_wait,
+        ):
+            yield from postgres.snapshot(
+                connection=snapshot_connection,
+                chunk=chunk,
+                position=position,
+                position_wait=snapshot_position_wait,
+                batch_rows=batch_size,
+            )
+
+    def changes(
+        tables: List[Tuple[str, str]], start: str, stop: str, stored: Optional[str]
+    ) -> ChangeStream:
+        return postgres.read(
+            connection=connection,
+            slot=slot_name,
+            publication=publication_name,
+            tables=tables,
+            start=start,
+            stop=stop,
+            stored=stored if flush_slot else None,
+            slot_wait=slot_wait,
+            batch_rows=batch_size,
+        )
+
+    def legacy_position(state: Dict[str, Any]) -> Optional[str]:
+        lsn = state.get("last_commit_lsn")
+        return f"{lsn >> 32:X}/{lsn & 0xFFFFFFFF:X}" if lsn else None
+
+    native = NativeReplication(
+        lambda _: postgres.current_position(connection), prepare, snapshot, changes, legacy_position
+    )
+    return [
+        replication_resource(
+            native,
+            schema_name,
+            select_tables,
+            columns or {},
+            initial_snapshots,
+            resolve_write_disposition(write_disposition, write_mode),
+            reset,
+        )
+    ]
