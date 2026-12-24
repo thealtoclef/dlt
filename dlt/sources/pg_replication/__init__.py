@@ -11,11 +11,16 @@ from dlt.sources.helpers.replication.cdcx import (
     missing_cdcx,
     replication_resource,
 )
+from dlt.sources.helpers.replication.cloud_sql import (
+    CloudSqlConfiguration,
+    cloud_sql_connection,
+    validate_cloud_sql_config,
+)
 from dlt.sources.helpers.replication.exceptions import DataLossError
 from dlt.sources.helpers.replication.hints import TWriteDispositionArg, resolve_write_disposition
 from dlt.sources.helpers.replication.tables import select_discovered_tables
 
-__all__ = ["DataLossError", "pg_replication"]
+__all__ = ["CloudSqlConfiguration", "DataLossError", "pg_replication"]
 
 
 @dlt.source
@@ -37,6 +42,8 @@ def pg_replication(
     slot_wait: float = 5.0,
     snapshot_credentials: Optional[ConnectionStringCredentials] = None,
     snapshot_position_wait: float = 30.0,
+    cloud_sql: Optional[CloudSqlConfiguration] = None,
+    snapshot_cloud_sql: Optional[CloudSqlConfiguration] = None,
 ) -> List[DltResource]:
     """Read PostgreSQL snapshots and logical replication as Arrow with cdcx.
 
@@ -58,22 +65,24 @@ def pg_replication(
         slot_wait (float): Seconds to wait for another reader to release the slot.
         snapshot_credentials (ConnectionStringCredentials): Optional physical standby for snapshots.
         snapshot_position_wait (float): Seconds a standby snapshot waits for WAL replay.
+        cloud_sql: Optional Cloud SQL transport settings for the primary. Uses Google Application Default Credentials.
+        snapshot_cloud_sql: Optional Cloud SQL transport settings for snapshots. When set, snapshot planning and
+            reads use a separate bridge for this instance; omitted snapshot_credentials reuse the primary credentials.
 
     Returns:
         List[DltResource]: The Arrow replication resource.
     """
+    cloud_sql_config = validate_cloud_sql_config(cloud_sql)
+    snapshot_cloud_sql_config = validate_cloud_sql_config(
+        snapshot_cloud_sql, name="snapshot_cloud_sql"
+    )
     try:
         from cdcx import postgres
         from cdcx.postgres import discover_tables
     except ImportError as ex:
         raise missing_cdcx("pg_replication") from ex
 
-    connection = credentials.to_native_representation()
-    snapshot_connection = (
-        snapshot_credentials.to_native_representation() if snapshot_credentials else connection
-    )
-
-    def select_tables(enrolled: Set[str]) -> List[str]:
+    def select_tables(connection: str, enrolled: Set[str]) -> List[str]:
         return select_discovered_tables(
             discover_tables(connection=connection, publication=publication_name),
             schema_name,
@@ -83,52 +92,82 @@ def pg_replication(
             enrolled,
         )
 
-    def prepare(tables: List[Tuple[str, str]]) -> str:
-        prepared = postgres.prepare(
-            connection=connection, slot=slot_name, publication=publication_name, tables=tables
-        )
-        return postgres.current_position(connection) if reset else prepared
-
-    def snapshot(table: Tuple[str, str], position: str) -> Iterator[pa.RecordBatch]:
-        for chunk in postgres.plan_snapshot(
-            connection=snapshot_connection,
-            table=table,
-            position=position,
-            position_wait=snapshot_position_wait,
-        ):
-            yield from postgres.snapshot(
-                connection=snapshot_connection,
-                chunk=chunk,
-                position=position,
-                position_wait=snapshot_position_wait,
-                batch_rows=batch_size,
-            )
-
-    def changes(
-        tables: List[Tuple[str, str]], start: str, stop: str, stored: Optional[str]
-    ) -> ChangeStream:
-        return postgres.read(
-            connection=connection,
-            slot=slot_name,
-            publication=publication_name,
-            tables=tables,
-            start=start,
-            stop=stop,
-            stored=stored if flush_slot else None,
-            slot_wait=slot_wait,
-            batch_rows=batch_size,
-        )
-
     def legacy_position(state: Dict[str, Any]) -> Optional[str]:
         lsn = state.get("last_commit_lsn")
         return f"{lsn >> 32:X}/{lsn & 0xFFFFFFFF:X}" if lsn else None
 
-    native = NativeReplication(
-        lambda _: postgres.current_position(connection), prepare, snapshot, changes, legacy_position
+    def native_factory(connection: str, snapshot_connection: Optional[str]) -> NativeReplication:
+        snapshot_connection = (
+            snapshot_connection
+            if snapshot_connection is not None
+            else snapshot_credentials.to_native_representation()
+            if snapshot_credentials
+            else connection
+        )
+
+        def prepare(tables: List[Tuple[str, str]]) -> str:
+            prepared = postgres.prepare(
+                connection=connection,
+                slot=slot_name,
+                publication=publication_name,
+                tables=tables,
+            )
+            return postgres.current_position(connection) if reset else prepared
+
+        def snapshot(table: Tuple[str, str], position: str) -> Iterator[pa.RecordBatch]:
+            for chunk in postgres.plan_snapshot(
+                connection=snapshot_connection,
+                table=table,
+                position=position,
+                position_wait=snapshot_position_wait,
+            ):
+                yield from postgres.snapshot(
+                    connection=snapshot_connection,
+                    chunk=chunk,
+                    position=position,
+                    position_wait=snapshot_position_wait,
+                    batch_rows=batch_size,
+                )
+
+        def changes(
+            tables: List[Tuple[str, str]], start: str, stop: str, stored: Optional[str]
+        ) -> ChangeStream:
+            return postgres.read(
+                connection=connection,
+                slot=slot_name,
+                publication=publication_name,
+                tables=tables,
+                start=start,
+                stop=stop,
+                stored=stored if flush_slot else None,
+                slot_wait=slot_wait,
+                batch_rows=batch_size,
+            )
+
+        return NativeReplication(
+            lambda _: postgres.current_position(connection),
+            prepare,
+            snapshot,
+            changes,
+            legacy_position,
+        )
+
+    snapshot_connection_scope = (
+        (
+            lambda: cloud_sql_connection(
+                snapshot_credentials or credentials,
+                snapshot_cloud_sql_config,
+                engine="postgres",
+                source="pg_replication",
+                name="snapshot_cloud_sql",
+            )
+        )
+        if snapshot_cloud_sql_config is not None
+        else None
     )
     return [
         replication_resource(
-            native,
+            native_factory,
             schema_name,
             select_tables,
             columns or {},
@@ -136,5 +175,12 @@ def pg_replication(
             resolve_write_disposition(write_disposition, write_mode),
             reset,
             max_batches,
+            lambda: cloud_sql_connection(
+                credentials,
+                cloud_sql_config,
+                engine="postgres",
+                source="pg_replication",
+            ),
+            snapshot_connection_scope=snapshot_connection_scope,
         )
     ]

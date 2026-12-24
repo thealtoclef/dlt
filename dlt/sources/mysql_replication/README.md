@@ -16,6 +16,27 @@ The source is named `mysql_replication` and exposes a single dlt resource named 
 
 Set `SOURCES__MYSQL_REPLICATION__CREDENTIALS` to your MySQL connection URL through your environment or secret manager. For example, `mysql://replicator:<password>@db.example.com:3306/sales`.
 
+For Cloud SQL for MySQL, set `cloud_sql` as well. The source starts a native cdcx loopback bridge and replaces the URL host and port with the bridge endpoint; database username, password, and non-transport query options remain in your credentials. The worker must have Google Application Default Credentials with Cloud SQL Admin and login permissions, plus network access to the selected IP type.
+
+```python
+from dlt.sources.mysql_replication import CloudSqlConfiguration, mysql_replication
+
+pipeline.run(
+    mysql_replication(
+        schema_name="sales",
+        server_id=123456,
+        include_tables=["orders"],
+        cloud_sql=CloudSqlConfiguration(
+            instance="project:region:instance",
+            ip_type="private",
+        ),
+    ),
+    loader_file_format="parquet",
+)
+```
+
+For IAM database authentication, set `iam_database_authentication=True`, omit the database password, and use the matching IAM database username. The normal MySQL binlog, replication grants, and unique `server_id` requirements still apply. Cloud SQL support requires cdcx `202612.23.0` or newer with `cdcx.cloud_sql.CloudSqlBridge`; the native bridge listens on loopback without client authentication, so run it only in a trusted worker or container namespace. Unsupported Cloud SQL instances with Common Name-only certificates, private service connect, or custom CA modes require Google's Cloud SQL Auth Proxy instead.
+
 ```python
 import dlt
 from dlt.sources.mysql_replication import mysql_replication
