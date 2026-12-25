@@ -1,4 +1,4 @@
-from typing import List
+from typing import List, Sequence
 
 from dlt.common.exceptions import DltException
 from dlt.common.metrics import DataWriterMetrics
@@ -25,4 +25,23 @@ class NormalizeJobFailed(NormalizeException, WithJobError):
         super().__init__(
             f"Job for `{job_id=:}` failed terminally in load with `{load_id=:}` with message:"
             f" {failed_message}."
+        )
+
+
+class TimestampOutOfRangeException(NormalizeException):
+    def __init__(
+        self,
+        table_name: str,
+        column_name: str,
+        sample: Sequence[int],
+        unit: str,
+        reason: str,
+    ) -> None:
+        self.table_name = table_name
+        self.column_name = column_name
+        self.sample = sample
+        self.unit = unit
+        super().__init__(
+            f"Column `{column_name}` of table `{table_name}` holds timestamps outside of the"
+            f" destination range, ie. {list(sample)} in {unit} since the Unix epoch. {reason}"
         )

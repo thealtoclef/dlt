@@ -1,4 +1,4 @@
-from typing import List, Dict, Optional, Set, Any
+from typing import List, Dict, Optional, Set, Any, Tuple
 
 from dlt.common import logger
 from dlt.common.data_types.type_helpers import json_to_str
@@ -17,6 +17,7 @@ from dlt.common.storages.load_package import ParsedLoadJobFileName
 
 from dlt.common.runtime.collector import Collector, NULL_COLLECTOR
 from dlt.normalize.configuration import NormalizeConfiguration
+from dlt.normalize.exceptions import TimestampOutOfRangeException
 from dlt.normalize.items_normalizers.base import ItemsNormalizer
 from dlt.normalize.items_normalizers.jsonl import JsonLItemsNormalizer
 
@@ -203,12 +204,67 @@ class ArrowItemsNormalizer(ItemsNormalizer):
             normalized_names.add(self.schema.naming.normalize_path(name))
         self._null_only_columns.setdefault(root_table_name, set()).update(normalized_names)
 
+    def _replace_out_of_range_timestamps(
+        self,
+        batch: Any,
+        root_table_name: str,
+        timestamp_columns: Set[str],
+        replaced_values: Dict[str, Tuple[str, int, List[int]]],
+    ) -> Any:
+        """Replaces timestamps the destination cannot store with NULL and collects what was replaced.
+
+        Fails when configured to or when the column is not nullable.
+        """
+        from dlt.common.libs import pyarrow
+
+        caps = self.config.destination_capabilities
+        batch, replaced = pyarrow.replace_out_of_range_timestamps_with_null(
+            batch, timestamp_columns, caps
+        )
+        columns_schema = self.schema.get_table_columns(root_table_name, include_incomplete=True)
+        for name, values in replaced.items():
+            unit = batch.schema.field(name).type.unit
+            sample = values.slice(0, 5).to_pylist()
+            column = columns_schema.get(self.schema.naming.normalize_identifier(name), {})
+            if self.config.parquet_normalizer.out_of_range_timestamps == "fail":
+                raise TimestampOutOfRangeException(
+                    root_table_name,
+                    name,
+                    sample,
+                    unit,
+                    "Set `out_of_range_timestamps` to `null` to replace them with NULL.",
+                )
+            if not column.get("nullable", True) or column.get("primary_key"):
+                raise TimestampOutOfRangeException(
+                    root_table_name,
+                    name,
+                    sample,
+                    unit,
+                    "They cannot be replaced with NULL because the column is not nullable.",
+                )
+            _, count, kept_sample = replaced_values.get(name, (unit, 0, []))
+            replaced_values[name] = (unit, count + len(values), (kept_sample + sample)[:5])
+        return batch
+
+    def _log_replaced_timestamps(
+        self, root_table_name: str, replaced_values: Dict[str, Tuple[str, int, List[int]]]
+    ) -> None:
+        caps = self.config.destination_capabilities
+        for name, (unit, count, sample) in replaced_values.items():
+            logger.warning(
+                f"Replaced {count} timestamps in column `{name}` of table `{root_table_name}` with"
+                f" NULL because they are outside of the destination range {caps.min_timestamp} to"
+                f" {caps.max_timestamp}. Sample of original values in {unit} since the Unix"
+                f" epoch: {sample}"
+            )
+
     def _write_with_dlt_columns(
         self,
         extracted_items_file: str,
         root_table_name: str,
         add_dlt_id: bool,
         json_columns: List[str] = None,
+        timestamp_columns: List[str] = None,
     ) -> List[TSchemaUpdate]:
         from dlt.common.libs import pyarrow
         from dlt.common.libs.pyarrow import pyarrow as pa
@@ -250,6 +306,13 @@ class ArrowItemsNormalizer(ItemsNormalizer):
         # if we use adapter to convert arrow to dicts, then normalization is not necessary
         is_native_arrow_writer = not issubclass(self.item_storage.writer_cls, ArrowToObjectAdapter)
         should_normalize: bool = None
+        # match columns before and after the arrow schema is normalized
+        timestamp_names = {
+            name
+            for column in timestamp_columns or []
+            for name in (column, schema.naming.normalize_identifier(column))
+        }
+        replaced_values: Dict[str, Tuple[str, int, List[int]]] = {}
         self._maybe_cancel()
         with self.normalize_storage.extracted_packages.storage.open_file(
             extracted_items_file, "rb"
@@ -288,6 +351,10 @@ class ArrowItemsNormalizer(ItemsNormalizer):
                     )
                     # normalize may remove null columns and set dlt.null_columns metadata
                     self._collect_null_columns_from_arrow_metadata(batch.schema, root_table_name)
+                if timestamp_names:
+                    batch = self._replace_out_of_range_timestamps(
+                        batch, root_table_name, timestamp_names, replaced_values
+                    )
                 self.item_storage.write_data_item(
                     load_id,
                     schema.name,
@@ -295,6 +362,7 @@ class ArrowItemsNormalizer(ItemsNormalizer):
                     batch,
                     columns_schema,
                 )
+        self._log_replaced_timestamps(root_table_name, replaced_values)
         # TODO: better to check if anything is in the buffer and skip writing file
         if items_count == 0 and not is_native_arrow_writer:
             self.item_storage.write_empty_items_file(
@@ -310,12 +378,16 @@ class ArrowItemsNormalizer(ItemsNormalizer):
         self._maybe_cancel()
         # read schema and counts from file metadata
         from dlt.common.libs import pyarrow
-        from dlt.common.libs.pyarrow import get_parquet_metadata
+        from dlt.common.libs.pyarrow import pyarrow as pa
 
         with self.normalize_storage.extracted_packages.storage.open_file(
             extracted_items_file, "rb"
         ) as f:
-            num_rows, arrow_schema = get_parquet_metadata(f)
+            with pa.parquet.ParquetFile(f) as reader:
+                num_rows, arrow_schema = reader.metadata.num_rows, reader.schema_arrow
+                timestamp_columns = pyarrow.find_out_of_range_timestamp_columns(
+                    reader, self.config.destination_capabilities
+                )
             file_metrics = DataWriterMetrics(extracted_items_file, num_rows, f.tell(), 0, 0)
 
         # collect null column metadata from arrow schema
@@ -332,6 +404,7 @@ class ArrowItemsNormalizer(ItemsNormalizer):
             add_dlt_id
             or bool(json_columns)
             or self.item_storage.writer_spec.file_format != "parquet"
+            or bool(timestamp_columns)
         )
         if not must_rewrite:
             # in rare cases normalization may be needed
@@ -345,11 +418,11 @@ class ArrowItemsNormalizer(ItemsNormalizer):
             logger.info(
                 f"Table {root_table_name} parquet file {extracted_items_file} must be rewritten:"
                 f" add_dlt_id: {add_dlt_id}, flatten JSON columns: {json_columns}, destination file"
-                f" format: {self.item_storage.writer_spec.file_format} or due to required"
-                " normalization "
+                f" format: {self.item_storage.writer_spec.file_format}, timestamps outside of"
+                f" destination range: {timestamp_columns} or due to required normalization"
             )
             schema_update = self._write_with_dlt_columns(
-                extracted_items_file, root_table_name, add_dlt_id, json_columns
+                extracted_items_file, root_table_name, add_dlt_id, json_columns, timestamp_columns
             )
             return schema_update
 
