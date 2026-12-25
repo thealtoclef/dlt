@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Literal, Optional
 
 from dlt.common.configuration import configspec
 from dlt.common.configuration.specs import BaseConfiguration
@@ -20,6 +20,13 @@ class ItemsNormalizerConfiguration(BaseConfiguration):
 
 
 @configspec
+class ParquetNormalizerConfiguration(ItemsNormalizerConfiguration):
+    out_of_range_timestamps: Literal["null", "fail"] = "null"
+    """What to do with Arrow timestamps outside of the destination timestamp range: replace them with NULL
+    and log a warning, or fail normalize. Non-nullable columns always fail."""
+
+
+@configspec
 class NormalizeConfiguration(PoolRunnerConfiguration):
     pool_type: TPoolType = "process"
     destination_capabilities: DestinationCapabilitiesContext = None  # injectable
@@ -31,7 +38,7 @@ class NormalizeConfiguration(PoolRunnerConfiguration):
         add_dlt_id=True, add_dlt_load_id=True
     )
 
-    parquet_normalizer: ItemsNormalizerConfiguration = ItemsNormalizerConfiguration(
+    parquet_normalizer: ParquetNormalizerConfiguration = ParquetNormalizerConfiguration(
         add_dlt_id=False, add_dlt_load_id=False
     )
 

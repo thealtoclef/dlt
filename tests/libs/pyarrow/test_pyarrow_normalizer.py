@@ -18,6 +18,9 @@ from dlt.common.libs.pyarrow import (
     add_dlt_load_id_column,
     InvalidTimezoneException,
     ArrowDecimalConversionException,
+    find_out_of_range_timestamp_columns,
+    get_timestamp_bounds_in_unit,
+    replace_out_of_range_timestamps_with_null,
 )
 from dlt.common.destination.configuration import ParquetFormatConfiguration
 
@@ -1066,3 +1069,98 @@ def test_normalize_durations_to_iso8601(unit: str, values: List[int], expected: 
         "duration": expected + [None],
         "durations": [expected, None] + [[]] * (len(values) - 1),
     }
+
+
+def _create_bounded_caps() -> DestinationCapabilitiesContext:
+    caps = DestinationCapabilitiesContext()
+    caps.min_timestamp = datetime.min.replace(tzinfo=timezone.utc)
+    caps.max_timestamp = datetime.max.replace(tzinfo=timezone.utc)
+    return caps
+
+
+def test_get_timestamp_bounds_in_unit() -> None:
+    caps = _create_bounded_caps()
+    assert get_timestamp_bounds_in_unit(caps, "us") == (-62135596800000000, 253402300799999999)
+    # ceil for the lower bound, floor for the upper bound
+    assert get_timestamp_bounds_in_unit(caps, "s") == (-62135596800, 253402300799)
+    # every nanosecond timestamp fits
+    assert get_timestamp_bounds_in_unit(caps, "ns") == (None, None)
+    assert get_timestamp_bounds_in_unit(DestinationCapabilitiesContext(), "us") == (None, None)
+
+
+@pytest.mark.parametrize("use_record_batch", (True, False))
+def test_replace_out_of_range_timestamps_with_null(use_record_batch: bool) -> None:
+    caps = _create_bounded_caps()
+    min_us, max_us = get_timestamp_bounds_in_unit(caps, "us")
+    values = [1750699403691000000, 1_700_000_000_000_000, None, min_us, max_us, min_us - 1]
+    table = pa.table(
+        {
+            "id": pa.array(range(len(values))),
+            "ended_at": pa.array(values, pa.timestamp("us", tz="UTC")),
+            "naive_at": pa.array(values, pa.timestamp("us")),
+            "ns_at": pa.array([1] * len(values), pa.timestamp("ns")),
+        }
+    )
+    item = table.to_batches()[0] if use_record_batch else table
+    result, replaced = replace_out_of_range_timestamps_with_null(
+        item, ["ended_at", "naive_at", "ns_at", "missing"], caps
+    )
+    assert type(result) is type(item)
+    assert result.schema == item.schema
+    expected = [None, 1_700_000_000_000_000, None, min_us, max_us, None]
+    assert result.column("ended_at").cast(pa.int64()).to_pylist() == expected
+    assert result.column("naive_at").cast(pa.int64()).to_pylist() == expected
+    assert result.column("ns_at").equals(item.column("ns_at"))
+    assert result.column("id").equals(item.column("id"))
+    assert set(replaced) == {"ended_at", "naive_at"}
+    assert replaced["ended_at"].to_pylist() == [1750699403691000000, min_us - 1]
+
+
+def test_replace_in_range_timestamps_returns_same_item() -> None:
+    table = pa.table({"at": pa.array([1, None], pa.timestamp("us", tz="UTC"))})
+    result, replaced = replace_out_of_range_timestamps_with_null(
+        table, ["at"], _create_bounded_caps()
+    )
+    assert result is table
+    assert replaced == {}
+
+
+def test_find_out_of_range_timestamp_columns() -> None:
+    import io
+    import pyarrow.parquet as pq
+
+    table = pa.table(
+        {
+            "bad_at": pa.array([1750699403691000000, 1], pa.timestamp("us", tz="UTC")),
+            "good_at": pa.array([1, 2], pa.timestamp("us", tz="UTC")),
+            "null_at": pa.array([None, None], pa.timestamp("us", tz="UTC")),
+            "seconds_at": pa.array([253402300800, 1], pa.timestamp("s")),
+            "ns_at": pa.array([1, 2], pa.timestamp("ns")),
+            "nested": pa.array(
+                [{"at": datetime(2020, 1, 1, tzinfo=timezone.utc)}, None],
+                pa.struct([("at", pa.timestamp("us", tz="UTC"))]),
+            ),
+        }
+    )
+    buffer = io.BytesIO()
+    pq.write_table(table, buffer, row_group_size=1)
+    buffer.seek(0)
+    assert find_out_of_range_timestamp_columns(pq.ParquetFile(buffer), _create_bounded_caps()) == [
+        "bad_at",
+        "seconds_at",
+    ]
+    buffer.seek(0)
+    assert (
+        find_out_of_range_timestamp_columns(
+            pq.ParquetFile(buffer), DestinationCapabilitiesContext()
+        )
+        == []
+    )
+
+    # without statistics the column must be checked
+    buffer = io.BytesIO()
+    pq.write_table(table.select(["good_at"]), buffer, write_statistics=False)
+    buffer.seek(0)
+    assert find_out_of_range_timestamp_columns(pq.ParquetFile(buffer), _create_bounded_caps()) == [
+        "good_at"
+    ]

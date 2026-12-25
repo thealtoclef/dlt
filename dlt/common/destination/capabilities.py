@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from datetime import datetime
 from typing import (
     Any,
     Callable,
@@ -206,6 +207,10 @@ class DestinationCapabilitiesContext(ContainerInjectableContext):
     """Maximum supported timestamp precision"""
     supports_timestamp_precision_configuration: bool = True
     """Whether destination supports configuring precision of its timestamp type."""
+    min_timestamp: Optional[datetime] = None
+    """Earliest timestamp the destination can store. Earlier Arrow values are replaced with NULL in normalize."""
+    max_timestamp: Optional[datetime] = None
+    """Latest timestamp the destination can store. Later Arrow values are replaced with NULL in normalize."""
     supports_binary_precision_configuration: bool = True
     """Whether destination supports configuring precision of its binary type."""
 

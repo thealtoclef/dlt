@@ -2,7 +2,7 @@ import base64
 import gzip
 import uuid
 from binascii import hexlify
-from datetime import time  # noqa: I251
+from datetime import datetime, time, timedelta, timezone  # noqa: I251
 from functools import lru_cache
 from typing import (
     Any,
@@ -1161,6 +1161,119 @@ def get_parquet_metadata(parquet_file: TFileOrPath) -> Tuple[int, pyarrow.Schema
     """
     with pyarrow.parquet.ParquetFile(parquet_file) as reader:
         return reader.metadata.num_rows, reader.schema_arrow
+
+
+_NANOSECONDS_IN_UNIT = {"s": 10**9, "ms": 10**6, "us": 10**3, "ns": 1}
+_PARQUET_TIME_UNITS = {"milliseconds": "ms", "microseconds": "us", "nanoseconds": "ns"}
+_UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def _get_epoch_nanoseconds(value: datetime) -> int:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return (value - _UNIX_EPOCH) // timedelta(microseconds=1) * 1000
+
+
+def get_timestamp_bounds_in_unit(
+    caps: DestinationCapabilitiesContext, unit: str
+) -> Tuple[Optional[int], Optional[int]]:
+    """Returns the destination timestamp range as integers counted in `unit` since the Unix epoch.
+
+    A bound is None when the destination does not limit it or when every int64 value fits.
+    Naive bounds are interpreted as UTC.
+    """
+    factor = _NANOSECONDS_IN_UNIT[unit]
+    lower = upper = None
+    if caps.min_timestamp is not None:
+        lower = -(-_get_epoch_nanoseconds(caps.min_timestamp) // factor)
+        if lower <= -(2**63):
+            lower = None
+    if caps.max_timestamp is not None:
+        upper = _get_epoch_nanoseconds(caps.max_timestamp) // factor
+        if upper >= 2**63 - 1:
+            upper = None
+    return lower, upper
+
+
+def find_out_of_range_timestamp_columns(
+    reader: pyarrow.parquet.ParquetFile, caps: DestinationCapabilitiesContext
+) -> List[str]:
+    """Returns top level timestamp columns of the parquet file opened by `reader` that may hold
+    values outside the destination timestamp range.
+
+    Only row group statistics are read. A column without statistics is returned so its values get checked.
+    """
+    if caps is None or (caps.min_timestamp is None and caps.max_timestamp is None):
+        return []
+    columns: List[str] = []
+    names = set(reader.schema_arrow.names)
+    metadata = reader.metadata
+    for index in range(len(reader.schema)):
+        column = reader.schema.column(index)
+        if column.path not in names:
+            continue
+        logical_type = json.loads(column.logical_type.to_json())
+        unit = _PARQUET_TIME_UNITS.get(logical_type.get("timeUnit"))
+        if logical_type.get("Type") != "Timestamp" or unit is None:
+            continue
+        lower, upper = get_timestamp_bounds_in_unit(caps, unit)
+        if lower is None and upper is None:
+            continue
+        for row_group in range(metadata.num_row_groups):
+            chunk = metadata.row_group(row_group).column(index)
+            stats = chunk.statistics
+            if stats is not None and stats.null_count == chunk.num_values:
+                continue
+            if (
+                stats is None
+                or not stats.has_min_max
+                or (lower is not None and stats.min_raw < lower)
+                or (upper is not None and stats.max_raw > upper)
+            ):
+                columns.append(column.path)
+                break
+    return columns
+
+
+def replace_out_of_range_timestamps_with_null(
+    item: TAnyArrowItem, column_names: Iterable[str], caps: DestinationCapabilitiesContext
+) -> Tuple[TAnyArrowItem, Dict[str, pyarrow.Array]]:
+    """Replaces values of timestamp columns `column_names` outside of the destination timestamp
+    range with NULL. The column types and all other values are kept.
+
+    Returns:
+        Tuple[TAnyArrowItem, Dict[str, pyarrow.Array]]: The new item and the replaced values per
+            column as int64 counted in the column time unit.
+    """
+    replaced: Dict[str, pyarrow.Array] = {}
+    for name in column_names:
+        index = item.schema.get_field_index(name)
+        if index < 0:
+            continue
+        field = item.schema.field(index)
+        if not pyarrow.types.is_timestamp(field.type):
+            continue
+        lower, upper = get_timestamp_bounds_in_unit(caps, field.type.unit)
+        column = item.column(index)
+        values = pyarrow.compute.cast(column, pyarrow.int64())
+        outside = None
+        if lower is not None:
+            outside = pyarrow.compute.less(values, lower)
+        if upper is not None:
+            above = pyarrow.compute.greater(values, upper)
+            outside = above if outside is None else pyarrow.compute.or_(outside, above)
+        if outside is None:
+            continue
+        outside = pyarrow.compute.fill_null(outside, False)
+        if not pyarrow.compute.any(outside).as_py():
+            continue
+        replaced[name] = pyarrow.compute.filter(values, outside)
+        item = item.set_column(
+            index,
+            field,
+            pyarrow.compute.if_else(outside, pyarrow.scalar(None, field.type), column),
+        )
+    return item, replaced
 
 
 def is_arrow_item(item: Any) -> bool:

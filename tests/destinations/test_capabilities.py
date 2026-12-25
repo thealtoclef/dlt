@@ -198,3 +198,16 @@ def test_precision_adjustment_scenarios(
         assert "precision" not in columns["ts_col"]
     else:
         assert columns["ts_col"].get("precision", 6) == expected_precision
+
+
+def test_destinations_expose_timestamp_range() -> None:
+    from datetime import datetime, timezone  # noqa: I251
+
+    from dlt.destinations import bigquery, duckdb, mssql, synapse
+
+    for factory in (bigquery, mssql, synapse):
+        caps = factory().capabilities()
+        assert caps.min_timestamp == datetime(1, 1, 1, tzinfo=timezone.utc)
+        assert caps.max_timestamp == datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=timezone.utc)
+    caps = duckdb().capabilities()
+    assert caps.min_timestamp is None and caps.max_timestamp is None

@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Any, Optional, Sequence, Type, Union, Dict, TYPE_CHECKING
 
 from dlt.common import logger
@@ -154,6 +155,8 @@ class mssql(Destination[MsSqlClientConfiguration, "MsSqlJobClient"]):
         # NOTE: timestamp_precision is 7 in the database but there's no way to write it via Python
         caps.timestamp_precision = 6
         caps.max_timestamp_precision = 7
+        caps.min_timestamp = datetime.min.replace(tzinfo=timezone.utc)
+        caps.max_timestamp = datetime.max.replace(tzinfo=timezone.utc)
         caps.supported_merge_strategies = ["delete-insert", "upsert", "scd2", "insert-only", "cdc"]
         caps.supported_replace_strategies = [
             "truncate-and-insert",

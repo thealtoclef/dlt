@@ -23,18 +23,21 @@ from dlt.common.libs.pyarrow import (
 )
 from dlt.extract.hints import make_hints
 
+from dlt.normalize.exceptions import NormalizeJobFailed
 from dlt.pipeline.exceptions import PipelineStepFailed
 from tests.cases import (
     arrow_table_all_data_types,
     prepare_shuffled_tables,
 )
 from tests.pipeline.utils import (
+    assert_load_info,
     assert_only_table_columns,
     load_extracted_parquet,
     load_tables_to_dicts,
 )
 from tests.utils import (
     TPythonTableFormat,
+    capture_dlt_logger,
     arrow_item_from_pandas,
     arrow_item_from_table,
 )
@@ -1116,3 +1119,83 @@ def test_load_arrow_intervals_and_durations(
     assert json.loads(rows[0][1]) == ["P0M1DT0S"]
     assert rows[0][2] == "PT86461.000005S"
     assert rows[1] == (None, None, None)
+
+
+def _create_bounded_duckdb() -> Any:
+    return dlt.destinations.duckdb(
+        min_timestamp=datetime(2000, 1, 1, tzinfo=timezone.utc),
+        max_timestamp=datetime(2030, 1, 1, tzinfo=timezone.utc),
+    )
+
+
+def _create_timestamps_table() -> pa.Table:
+    return pa.table(
+        {
+            "id": pa.array([1, 2, 3, 4], type=pa.int64()),
+            "ended_at": pa.array(
+                [
+                    datetime(2024, 6, 23, tzinfo=timezone.utc),
+                    datetime(2050, 1, 1, tzinfo=timezone.utc),
+                    None,
+                    datetime(1990, 1, 1, tzinfo=timezone.utc),
+                ],
+                type=pa.timestamp("us", tz="UTC"),
+            ),
+            "created_at": pa.array(
+                [datetime(2024, 6, 23, tzinfo=timezone.utc)] * 4, type=pa.timestamp("us", tz="UTC")
+            ),
+        }
+    )
+
+
+@pytest.mark.parametrize("loader_file_format", ["parquet", "jsonl"])
+def test_out_of_range_timestamps_replaced_with_null(
+    loader_file_format: TLoaderFileFormat, caplog: Any
+) -> None:
+    pipeline = dlt.pipeline("arrow_" + uniq_id(), destination=_create_bounded_duckdb())
+    # parquet files without changes are imported as they are, out of range values force a rewrite
+    with capture_dlt_logger(caplog) as caplog:
+        load_info = pipeline.run(
+            _create_timestamps_table(),
+            table_name="transcripts",
+            loader_file_format=loader_file_format,
+        )
+    assert_load_info(load_info)
+
+    warnings = [
+        r.message for r in caplog.records if "outside of the destination range" in r.message
+    ]
+    assert len(warnings) == 1
+    assert "Replaced 2 timestamps in column `ended_at` of table `transcripts`" in warnings[0]
+    assert str(int(datetime(2050, 1, 1, tzinfo=timezone.utc).timestamp() * 10**6)) in warnings[0]
+
+    with pipeline.sql_client() as client:
+        rows = client.execute_sql("SELECT id, ended_at, created_at FROM transcripts ORDER BY id")
+    assert [row[1] for row in rows] == [
+        datetime(2024, 6, 23, tzinfo=timezone.utc),
+        None,
+        None,
+        None,
+    ]
+    assert all(row[2] == datetime(2024, 6, 23, tzinfo=timezone.utc) for row in rows)
+
+
+def test_out_of_range_timestamps_fail_when_configured() -> None:
+    os.environ["NORMALIZE__PARQUET_NORMALIZER__OUT_OF_RANGE_TIMESTAMPS"] = "fail"
+    pipeline = dlt.pipeline("arrow_" + uniq_id(), destination=_create_bounded_duckdb())
+    with pytest.raises(PipelineStepFailed) as py_ex:
+        pipeline.run(_create_timestamps_table(), table_name="transcripts")
+    assert py_ex.value.step == "normalize"
+    assert isinstance(py_ex.value.__cause__, NormalizeJobFailed)
+    assert "Column `ended_at` of table `transcripts`" in str(py_ex.value.__cause__)
+    assert pipeline.list_normalized_load_packages() == []
+
+
+def test_out_of_range_timestamps_fail_in_non_nullable_column() -> None:
+    pipeline = dlt.pipeline("arrow_" + uniq_id(), destination=_create_bounded_duckdb())
+    table = _create_timestamps_table().filter(pa.compute.is_valid(pa.compute.field("ended_at")))
+    with pytest.raises(PipelineStepFailed) as py_ex:
+        pipeline.run(table, table_name="transcripts", columns={"ended_at": {"nullable": False}})
+    assert py_ex.value.step == "normalize"
+    assert isinstance(py_ex.value.__cause__, NormalizeJobFailed)
+    assert "the column is not nullable" in str(py_ex.value.__cause__)
