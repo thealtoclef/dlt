@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Any, Sequence, Type, TYPE_CHECKING, Optional
 
 from dlt.common import logger
@@ -158,6 +159,8 @@ class bigquery(Destination[BigQueryClientConfiguration, "BigQueryClient"]):
         caps.load_job_retry_delay = 5.0
         caps.supports_clone_table = True
         caps.supports_naive_datetime = False
+        caps.min_timestamp = datetime.min.replace(tzinfo=timezone.utc)
+        caps.max_timestamp = datetime.max.replace(tzinfo=timezone.utc)
         caps.schema_supports_numeric_precision = False  # no precision information in BigQuery
         caps.supported_merge_strategies = ["delete-insert", "upsert", "scd2", "insert-only", "cdc"]
         caps.supported_replace_strategies = [

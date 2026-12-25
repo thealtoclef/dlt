@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Any, Dict, Type, Union, TYPE_CHECKING, Optional
 
 from dlt.common.data_types.typing import TDataType
@@ -106,6 +107,8 @@ class synapse(Destination[SynapseClientConfiguration, "SynapseClient"]):
         #   precision. you can pass synapse(timestamp_precision=7) to override
         # https://learn.microsoft.com/en-us/sql/t-sql/data-types/datetimeoffset-transact-sql?view=sql-server-ver16
         caps.timestamp_precision = 6
+        caps.min_timestamp = datetime.min.replace(tzinfo=timezone.utc)
+        caps.max_timestamp = datetime.max.replace(tzinfo=timezone.utc)
 
         caps.supported_merge_strategies = ["delete-insert", "scd2"]
         caps.supported_replace_strategies = ["truncate-and-insert", "insert-from-staging"]

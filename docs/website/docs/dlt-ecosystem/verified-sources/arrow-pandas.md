@@ -184,6 +184,19 @@ Keep in mind that enabling these incurs some performance overhead:
 - `add_dlt_load_id` has minimal overhead since the column is added to the arrow table in memory during the `extract` stage, before the parquet file is written to disk
 - `add_dlt_id` adds the column during the `normalize` stage after the file has been extracted to disk. The file needs to be read back from disk in chunks, processed, and rewritten with new columns
 
+## Timestamps outside of the destination range
+
+Arrow timestamps can hold instants that some destinations cannot store. For example, BigQuery and MSSQL accept years 0001 to 9999 only. `dlt` replaces such values with NULL during `normalize` and logs a warning with the table, the column, the number of replaced values and a sample of them. All other values are kept. Only files whose Parquet statistics show such values are rewritten.
+
+To fail `normalize` instead:
+
+```toml
+[normalize.parquet_normalizer]
+out_of_range_timestamps = "fail"
+```
+
+`normalize` always fails when the column is not nullable.
+
 ## Incremental loading with Arrow tables
 
 You can use incremental loading with Arrow tables, Pandas DataFrames, and Polars DataFrames.
