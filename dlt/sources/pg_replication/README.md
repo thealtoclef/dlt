@@ -55,6 +55,7 @@ pipeline.run(
 - To offload snapshots, pass `snapshot_credentials` for a physical standby of the primary. Add `snapshot_cloud_sql` when the standby is a Cloud SQL instance. cdcx waits up to `snapshot_position_wait` seconds for its WAL replay to reach the snapshot's starting position. Logical replication and catalog discovery still use the primary.
 - PostgreSQL can omit unchanged TOAST values from an update. Set `REPLICA IDENTITY FULL` on tables that need the old values, accepting the extra WAL volume. If a non-delete row lacks a value, dlt fails without advancing its saved position instead of loading a false NULL.
 - `reset=True` starts at the current WAL position and takes fresh snapshots if enabled. Merge does not erase older destination rows that are absent from a reset snapshot; use `refresh="drop_sources"` to rebuild the destination tables.
+- `max_snapshot_chunks_per_run` splits initial snapshots across runs; run until `is_initial_snapshot_pending(pipeline)` is False. `reset` applies to every run it is passed to, so to reset a split snapshot pass `reset=True` to the first run only. Orchestrators that create the source for each run should reset with `refresh` instead.
 - The previously stored WAL position is acknowledged on the next run, not as rows are extracted. Leaving `flush_slot=False` retains WAL; monitor slot lag and retention.
 
 ## Schedule with Airflow

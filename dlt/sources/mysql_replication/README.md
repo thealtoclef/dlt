@@ -53,6 +53,7 @@ pipeline.run(
 - XA changes load on commit, not on prepare, and rolled-back changes never load. An unresolved prepare can hold back the resume position and defer snapshots for newly added tables. With file positions, intervening committed changes may be replayed; use `merge` to avoid duplicate destination rows.
 - cdcx fails on schema transitions where the old row layout cannot be recovered, such as unread rows written before a column was dropped. dlt does not advance the saved position on a failed read.
 - `reset=True` takes fresh snapshots from the current binlog position if snapshots are enabled. Merge does not erase destination rows absent from a reset snapshot; use `refresh="drop_sources"` to rebuild the destination tables.
+- `max_snapshot_chunks_per_run` splits initial snapshots across runs; run until `is_initial_snapshot_pending(pipeline)` is False. `reset` applies to every run it is passed to, so to reset a split snapshot pass `reset=True` to the first run only. Orchestrators that create the source for each run should reset with `refresh` instead.
 
 ## Schedule with Airflow
 

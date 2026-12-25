@@ -8,6 +8,7 @@ from dlt.sources.credentials import ConnectionStringCredentials
 from dlt.sources.helpers.replication.cdcx import (
     ChangeStream,
     NativeReplication,
+    is_initial_snapshot_pending,
     missing_cdcx,
     replication_resource,
 )
@@ -20,7 +21,12 @@ from dlt.sources.helpers.replication.exceptions import DataLossError
 from dlt.sources.helpers.replication.hints import TWriteDispositionArg, resolve_write_disposition
 from dlt.sources.helpers.replication.tables import select_discovered_tables
 
-__all__ = ["CloudSqlConfiguration", "DataLossError", "pg_replication"]
+__all__ = [
+    "CloudSqlConfiguration",
+    "DataLossError",
+    "is_initial_snapshot_pending",
+    "pg_replication",
+]
 
 
 @dlt.source
@@ -43,6 +49,7 @@ def pg_replication(
     snapshot_position_wait: float = 30.0,
     cloud_sql: Optional[CloudSqlConfiguration] = None,
     snapshot_cloud_sql: Optional[CloudSqlConfiguration] = None,
+    max_snapshot_chunks_per_run: Optional[int] = None,
 ) -> List[DltResource]:
     """Read PostgreSQL snapshots and logical replication as Arrow with cdcx.
 
@@ -66,6 +73,11 @@ def pg_replication(
         cloud_sql: Optional Cloud SQL transport settings for the primary. Uses Google Application Default Credentials.
         snapshot_cloud_sql: Optional Cloud SQL transport settings for snapshots. When set, snapshot planning and
             reads use a separate bridge for this instance; omitted snapshot_credentials reuse the primary credentials.
+        max_snapshot_chunks_per_run (Optional[int]): Split initial snapshots across runs. Each run takes at most this many
+            chunks and the next run continues. Changes are read once all initial snapshots complete.
+            Snapshots of tables added later and resnapshots are not split. Loop runs with
+            `is_initial_snapshot_pending` to finish in one task. To reset a split snapshot, pass
+            `reset=True` to the first run only; orchestrators should reset with `refresh` instead.
 
     Returns:
         List[DltResource]: The Arrow replication resource.
@@ -98,9 +110,11 @@ def pg_replication(
         snapshot_connection = (
             snapshot_connection
             if snapshot_connection is not None
-            else snapshot_credentials.to_native_representation()
-            if snapshot_credentials
-            else connection
+            else (
+                snapshot_credentials.to_native_representation()
+                if snapshot_credentials
+                else connection
+            )
         )
 
         def prepare(tables: List[Tuple[str, str]]) -> str:
@@ -112,20 +126,24 @@ def pg_replication(
             )
             return postgres.current_position(connection) if reset else prepared
 
-        def snapshot(table: Tuple[str, str], position: str) -> Iterator[pa.RecordBatch]:
-            for chunk in postgres.plan_snapshot(
-                connection=snapshot_connection,
-                table=table,
-                position=position,
-                position_wait=snapshot_position_wait,
-            ):
-                yield from postgres.snapshot(
+        def plan_snapshot(table: Tuple[str, str], position: str) -> List[Any]:
+            return list(
+                postgres.plan_snapshot(
                     connection=snapshot_connection,
-                    chunk=chunk,
+                    table=table,
                     position=position,
                     position_wait=snapshot_position_wait,
-                    batch_rows=batch_size,
                 )
+            )
+
+        def snapshot_chunk(chunk: Any, position: str) -> Iterator[pa.RecordBatch]:
+            return postgres.snapshot(
+                connection=snapshot_connection,
+                chunk=chunk,
+                position=position,
+                position_wait=snapshot_position_wait,
+                batch_rows=batch_size,
+            )
 
         def changes(
             tables: List[Tuple[str, str]], start: str, stop: str, stored: Optional[str]
@@ -145,7 +163,8 @@ def pg_replication(
         return NativeReplication(
             lambda _: postgres.current_position(connection),
             prepare,
-            snapshot,
+            plan_snapshot,
+            snapshot_chunk,
             changes,
             legacy_position,
         )
@@ -179,5 +198,6 @@ def pg_replication(
                 source="pg_replication",
             ),
             snapshot_connection_scope=snapshot_connection_scope,
+            max_snapshot_chunks_per_run=max_snapshot_chunks_per_run,
         )
     ]

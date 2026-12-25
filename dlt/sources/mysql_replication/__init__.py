@@ -8,6 +8,7 @@ from dlt.sources.credentials import ConnectionStringCredentials
 from dlt.sources.helpers.replication.cdcx import (
     ChangeStream,
     NativeReplication,
+    is_initial_snapshot_pending,
     missing_cdcx,
     replication_resource,
 )
@@ -20,7 +21,12 @@ from dlt.sources.helpers.replication.exceptions import DataLossError
 from dlt.sources.helpers.replication.hints import TWriteDispositionArg, resolve_write_disposition
 from dlt.sources.helpers.replication.tables import select_discovered_tables
 
-__all__ = ["CloudSqlConfiguration", "DataLossError", "mysql_replication"]
+__all__ = [
+    "CloudSqlConfiguration",
+    "DataLossError",
+    "is_initial_snapshot_pending",
+    "mysql_replication",
+]
 
 
 @dlt.source
@@ -38,6 +44,7 @@ def mysql_replication(
     write_mode: Optional[Literal["merge", "append-only"]] = None,
     position_kind: Literal["file", "gtid"] = "file",
     cloud_sql: Optional[CloudSqlConfiguration] = None,
+    max_snapshot_chunks_per_run: Optional[int] = None,
 ) -> List[DltResource]:
     """Read MySQL snapshots and binlog changes as Arrow with cdcx.
 
@@ -55,6 +62,11 @@ def mysql_replication(
         write_mode: Deprecated spelling of `write_disposition`.
         position_kind: Cursor format for a new or reset run. Resumes use the stored format.
         cloud_sql: Optional Cloud SQL transport settings. Uses Google Application Default Credentials.
+        max_snapshot_chunks_per_run (Optional[int]): Split initial snapshots across runs. Each run takes at most this many
+            chunks and the next run continues. Changes are read once all initial snapshots complete.
+            Snapshots of tables added later and resnapshots are not split. Loop runs with
+            `is_initial_snapshot_pending` to finish in one task. To reset a split snapshot, pass
+            `reset=True` to the first run only; orchestrators should reset with `refresh` instead.
 
     Returns:
         List[DltResource]: The Arrow replication resource.
@@ -94,9 +106,11 @@ def mysql_replication(
             kind: Literal["file", "gtid"] = "gtid" if start.startswith("gtid:") else "file"
             return mysql.current_position(connection=connection, kind=kind)
 
-        def snapshot(table: Tuple[str, str], _position: str) -> Iterator[pa.RecordBatch]:
-            for chunk in mysql.plan_snapshot(connection=connection, table=table):
-                yield from mysql.snapshot(connection=connection, chunk=chunk, batch_rows=batch_size)
+        def plan_snapshot(table: Tuple[str, str], _position: str) -> List[Any]:
+            return list(mysql.plan_snapshot(connection=connection, table=table))
+
+        def snapshot_chunk(chunk: Any, _position: str) -> Iterator[pa.RecordBatch]:
+            return mysql.snapshot(connection=connection, chunk=chunk, batch_rows=batch_size)
 
         def changes(
             tables: List[Tuple[str, str]], start: str, stop: str, stored: Optional[str]
@@ -110,7 +124,9 @@ def mysql_replication(
                 batch_rows=batch_size,
             )
 
-        return NativeReplication(current, initial, snapshot, changes, legacy_position)
+        return NativeReplication(
+            current, initial, plan_snapshot, snapshot_chunk, changes, legacy_position
+        )
 
     return [
         replication_resource(
@@ -127,5 +143,6 @@ def mysql_replication(
                 engine="mysql",
                 source="mysql_replication",
             ),
+            max_snapshot_chunks_per_run=max_snapshot_chunks_per_run,
         )
     ]

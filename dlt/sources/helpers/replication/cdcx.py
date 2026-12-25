@@ -1,10 +1,23 @@
 from dataclasses import dataclass
 from contextlib import AbstractContextManager
-from typing import Any, Callable, Dict, Iterator, List, Optional, Protocol, Set, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Generator,
+    Iterator,
+    List,
+    Optional,
+    Protocol,
+    Set,
+    Tuple,
+)
 
 import dlt
+from dlt.common import logger
 from dlt.common.exceptions import MissingDependencyException
 from dlt.common.libs.pyarrow import pyarrow as pa
+from dlt.common.pipeline import SupportsPipeline
 from dlt.common.schema.typing import TTableSchemaColumns
 from dlt.common.schema.utils import dlt_id_column, dlt_load_id_column
 from dlt.common.storages.load_package import load_package_state
@@ -26,12 +39,15 @@ from dlt.sources.helpers.replication.snapshot import (
     C_DLT_ID,
     C_DLT_LOAD_ID,
     add_dlt_row_columns,
+    SNAPSHOTS_COMPLETED,
     is_snapshot_done,
     mark_snapshot_done,
+    move_legacy_snapshot_markers,
 )
 
 _TABLE = Tuple[str, str]
 CDC_RESOURCE_NAME = "cdc"
+SNAPSHOT_PENDING = "cdcx_snapshot_pending"
 # dlt's integer types are signed; decimal is the only exact type for the full uint64 domain.
 _UNSIGNED_TYPES = {
     pa.uint8(): pa.int16(),
@@ -52,7 +68,9 @@ class ChangeStream(Protocol):
 class NativeReplication:
     current_position: Callable[[str], str]
     initial_position: Callable[[List[_TABLE]], str]
-    snapshot: Callable[[_TABLE, str], Iterator[pa.RecordBatch]]
+    plan_snapshot: Callable[[_TABLE, str], List[Any]]
+    """Splits a table snapshot into chunks that can be stored as JSON."""
+    snapshot_chunk: Callable[[Any, str], Iterator[pa.RecordBatch]]
     changes: Callable[[List[_TABLE], str, str, Optional[str]], ChangeStream]
     legacy_position: Callable[[Dict[str, Any]], Optional[str]]
 
@@ -71,8 +89,15 @@ def replication_resource(
     reset: bool,
     connection_scope: Callable[[], AbstractContextManager[str]],
     snapshot_connection_scope: Optional[Callable[[], AbstractContextManager[str]]] = None,
+    max_snapshot_chunks_per_run: Optional[int] = None,
 ) -> DltResource:
-    """Load Arrow streams and retain only positions safe to resume after extraction."""
+    """Load Arrow streams and retain only positions safe to resume after extraction.
+
+    With `max_snapshot_chunks_per_run`, initial snapshots are split across runs. Each run keeps
+    the remaining chunks in the resource state and changes are read once all snapshots complete.
+    """
+    if max_snapshot_chunks_per_run is not None and max_snapshot_chunks_per_run < 1:
+        raise ValueError("max_snapshot_chunks_per_run must be at least 1")
 
     def with_table(
         item: Any, name: str, identity: Optional[List[str]] = None, replace: bool = False
@@ -106,11 +131,41 @@ def replication_resource(
         native: NativeReplication, name: str, position: str, load_id: str, replace: bool = False
     ) -> Iterator[DataItemWithMeta]:
         empty = True
-        for batch in native.snapshot((schema_name, name), position):
-            empty = False
-            yield with_batch(batch, name, load_id, replace)
+        for chunk in native.plan_snapshot((schema_name, name), position):
+            for batch in native.snapshot_chunk(chunk, position):
+                empty = False
+                yield with_batch(batch, name, load_id, replace)
         if empty and replace:
             yield with_table(dlt.mark.materialize_table_schema(), name, replace=True)
+
+    def snapshot_in_chunks(
+        native: NativeReplication,
+        name: str,
+        position: str,
+        load_id: str,
+        max_chunks: Optional[int],
+    ) -> Generator[DataItemWithMeta, None, int]:
+        """Yields up to `max_chunks` pending chunks of the table snapshot.
+
+        Returns the number of chunks taken. The pending chunks are kept in the resource state.
+        """
+        state = dlt.current.resource_state()
+        pending_chunks = state.setdefault("snapshot_chunks", {})
+        if name not in pending_chunks:
+            pending_chunks[name] = native.plan_snapshot((schema_name, name), position)
+        chunks = pending_chunks[name]
+        taken = 0
+        while chunks and (max_chunks is None or taken < max_chunks):
+            for batch in native.snapshot_chunk(chunks[0], position):
+                yield with_batch(batch, name, load_id)
+            # the chunk rows and the shorter list are committed together with the load package
+            chunks.pop(0)
+            taken += 1
+        if not chunks:
+            del pending_chunks[name]
+            if not pending_chunks:
+                del state["snapshot_chunks"]
+        return taken
 
     def _batches(connection: str, snapshot_connection: Optional[str]) -> Iterator[DataItemWithMeta]:
         native = native_factory(connection, snapshot_connection)
@@ -122,22 +177,44 @@ def replication_resource(
         stored = None if reset else state.get("position") or native.legacy_position(state)
         start = native.initial_position(tables) if stored is None else stored
         load_id = load_package_state()["load_id"]
+        # a run without a stored position starts over, also after a refresh that kept source state
+        move_legacy_snapshot_markers(state, schema_name, table_names, keep=stored is not None)
         replace = set(pending_resnapshots(state)).intersection(table_names)
         if reset:
             for name in replace:
                 clear_resnapshot(state, name)
             replace.clear()
+            state.pop("snapshot_chunks", None)
+            state.pop(SNAPSHOTS_COMPLETED, None)
+        chunks_left = max_snapshot_chunks_per_run
         new = set()
         if initial_snapshots:
             for name in table_names:
-                if name in replace or (not reset and is_snapshot_done(schema_name, name)):
+                if name in replace or is_snapshot_done(state, name):
                     continue
                 if stored is not None and enrolled is not None and name not in known:
                     new.add(name)
                 else:
-                    yield from snapshot(native, name, start, load_id)
-                    mark_snapshot_done(schema_name, name)
+                    completed = False
+                    if chunks_left != 0:
+                        taken = yield from snapshot_in_chunks(
+                            native, name, start, load_id, chunks_left
+                        )
+                        if chunks_left is not None:
+                            chunks_left -= taken
+                        completed = name not in state.get("snapshot_chunks", {})
+                    if not completed:
+                        # changes from `start` also cover the chunks taken in earlier runs
+                        state["position"] = start
+                        state[SNAPSHOT_PENDING] = True
+                        logger.info(
+                            f"Snapshot of {schema_name}.{name} continues in the next run:"
+                            f" {max_snapshot_chunks_per_run} chunks were taken in this run."
+                        )
+                        return
+                    mark_snapshot_done(state, schema_name, name)
 
+        state.pop(SNAPSHOT_PENDING, None)
         # A new table's snapshot substitutes for its old log window. Reading that
         # window could include changes to a different table that used its name.
         if new:
@@ -183,7 +260,7 @@ def replication_resource(
             return
         for name in sorted(new):
             yield from snapshot(native, name, stop, load_id)
-            mark_snapshot_done(schema_name, name)
+            mark_snapshot_done(state, schema_name, name)
         state["tables"] = table_names
         for name in sorted(replace):
             yield from snapshot(native, name, stop, load_id, replace=True)
@@ -198,6 +275,19 @@ def replication_resource(
                     yield from _batches(connection, snapshot_connection)
 
     return dlt.resource(batches, name=CDC_RESOURCE_NAME)
+
+
+def is_initial_snapshot_pending(pipeline: SupportsPipeline) -> bool:
+    """Tells if the last run of a replication pipeline left initial snapshots for the next run.
+
+    Use it to run the pipeline in a loop until the snapshots split with
+    `max_snapshot_chunks_per_run` complete. Renamed replication resources are also checked.
+    """
+    for source_state in pipeline.state.get("sources", {}).values():
+        for resource_state in source_state.get("resources", {}).values():
+            if resource_state.get(SNAPSHOT_PENDING):
+                return True
+    return False
 
 
 def _contains(values: pa.Array, value: str) -> bool:
