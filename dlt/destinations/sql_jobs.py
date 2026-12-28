@@ -306,6 +306,18 @@ class SqlMergeFollowupJob(SqlFollowupJob):
             sql.append(f"INSERT INTO {temp_table_name} SELECT {unique_column} {clause}")
         return sql, temp_table_name
 
+    @staticmethod
+    def _source_table_with_alias(table_name: str) -> str:
+        """Adds an explicit alias to a table reference.
+
+        BigQuery resolves an unqualified column to a same-named table row when the source
+        table has no alias, which breaks INSERT ... SELECT in a merge job.
+        A derived table (such as the source-filtered merge source) already carries its alias.
+        """
+        if table_name.lstrip().startswith("("):
+            return table_name
+        return f"{table_name} AS _dlt_source"
+
     @classmethod
     def gen_select_from_dedup_sql(
         cls,
@@ -356,12 +368,13 @@ class SqlMergeFollowupJob(SqlFollowupJob):
         """
         if condition is None:
             condition = "1 = 1"
+        source_table = cls._source_table_with_alias(table_name)
         col_str = ", ".join(columns)
         inner_col_str = col_str
         if condition_columns is not None:
             inner_col_str += ", " + ", ".join(condition_columns)
         if skip_dedup:
-            return f"SELECT {col_str} FROM {table_name} WHERE {condition}"
+            return f"SELECT {col_str} FROM {source_table} WHERE {condition}"
         else:
             order_by = cls.default_order_by()
             if dedup_sort is not None:
@@ -370,7 +383,7 @@ class SqlMergeFollowupJob(SqlFollowupJob):
                 SELECT {col_str}
                     FROM (
                         SELECT ROW_NUMBER() OVER (partition BY {", ".join(primary_keys)} ORDER BY {order_by}) AS _dlt_dedup_rn, {inner_col_str}
-                        FROM {table_name}
+                        FROM {source_table}
                     ) AS _dlt_dedup_numbered WHERE _dlt_dedup_rn = 1 AND ({condition})
 
         """
@@ -406,7 +419,10 @@ class SqlMergeFollowupJob(SqlFollowupJob):
             )
         else:
             # don't deduplicate
-            select_sql = f"SELECT {unique_column} FROM {staging_root_table_name} WHERE {condition}"
+            select_sql = (
+                f"SELECT {unique_column} FROM"
+                f" {cls._source_table_with_alias(staging_root_table_name)} WHERE {condition}"
+            )
         return [
             cls._to_temp_table(select_sql, temp_table_name, unique_column, sql_client)
         ], temp_table_name
@@ -1121,7 +1137,10 @@ class SqlMergeFollowupJob(SqlFollowupJob):
                 )
             else:
                 # root table in multi-table chain: dedup handled by insert_temp_table above
-                select_sql = f"SELECT {col_str} FROM {staging_table_name} WHERE {insert_cond}"
+                select_sql = (
+                    f"SELECT {col_str} FROM {cls._source_table_with_alias(staging_table_name)}"
+                    f" WHERE {insert_cond}"
+                )
 
             # a retry first deletes the rows of the previous run, except in the append fallback
             sql.append(
