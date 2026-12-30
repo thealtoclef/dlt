@@ -1,3 +1,4 @@
+import zlib
 from typing import Any, Dict, Iterator, List, Literal, Optional, Set, Tuple, Union
 
 import dlt
@@ -29,11 +30,16 @@ __all__ = [
 ]
 
 
+def _derive_server_id(database: str) -> int:
+    """Derive a stable unsigned 32-bit MySQL server ID from a database name."""
+    return 2 + (zlib.crc32(database.encode("utf-8")) % (2**32 - 2))
+
+
 @dlt.source
 def mysql_replication(
     credentials: ConnectionStringCredentials = dlt.secrets.value,
     schema_name: str = dlt.config.value,
-    server_id: int = dlt.config.value,
+    server_id: Optional[int] = None,
     include_tables: Optional[Union[str, List[str]]] = None,
     exclude_tables: Optional[Union[str, List[str]]] = None,
     columns: Optional[Dict[str, TTableSchemaColumns]] = None,
@@ -51,7 +57,8 @@ def mysql_replication(
     Args:
         credentials (ConnectionStringCredentials): MySQL URL and TLS settings.
         schema_name (str): Database containing the source tables.
-        server_id (int): Unique server ID for the binlog reader.
+        server_id (Optional[int]): Unique server ID for the binlog reader. Defaults to a stable
+            value derived from schema_name when omitted.
         include_tables: Glob patterns for tables to include.
         exclude_tables: Glob patterns applied after inclusion.
         columns: dlt column hints per table.
@@ -72,6 +79,7 @@ def mysql_replication(
         List[DltResource]: The Arrow replication resource.
     """
     cloud_sql_config = validate_cloud_sql_config(cloud_sql)
+    resolved_server_id = server_id if server_id is not None else _derive_server_id(schema_name)
     try:
         from cdcx import mysql
         from cdcx.mysql import discover_tables
@@ -120,7 +128,7 @@ def mysql_replication(
                 tables=tables,
                 start=start,
                 stop=stop,
-                server_id=server_id,
+                server_id=resolved_server_id,
                 batch_rows=batch_size,
             )
 

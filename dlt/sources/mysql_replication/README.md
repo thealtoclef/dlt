@@ -10,7 +10,7 @@ The replication extra installs cdcx from PyPI on Python 3.11 or newer. No separa
 pip install 'dlt-core[replication,duckdb]'
 ```
 
-The source requires a row-based binlog with full row images, plus `SELECT`, `REPLICATION SLAVE` and `REPLICATION CLIENT` privileges. Give each reader a unique `server_id`.
+The source requires a row-based binlog with full row images, plus `SELECT`, `REPLICATION SLAVE` and `REPLICATION CLIENT` privileges. `server_id` is optional: when omitted, dlt derives a stable unsigned 32-bit value from `schema_name`. Set it explicitly when multiple readers read the same database on one server, or to avoid the server's own ID.
 
 The source is named `mysql_replication` and exposes a single dlt resource named `cdc`, independent of `server_id`. Its checkpoint is stored under that resource name; destination table names are the database table names. Use `source.with_resource_names({"cdc": "orders"})` to explicitly rename it, for example in a multi-source pipeline. Renaming does not resume state saved under another resource name.
 
