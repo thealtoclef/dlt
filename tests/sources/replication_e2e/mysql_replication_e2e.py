@@ -568,10 +568,23 @@ class MySQLReplicationE2eTest(DltE2eTest):
         if rows != [(1, 3, "moved"), (2, 1, "two")]:
             print(f"❌ STEP 13 FAILED: composite unique index changes produced {rows}")
             return False
-        if ("t_nokey",) in self.query_duckdb("SHOW TABLES").fetchall():
-            print("❌ STEP 13 FAILED: table with only a nullable unique index was replicated")
+        # a nullable unique index is no row identity: the snapshot and every change are appended
+        rows = self.query_duckdb(
+            "SELECT a, b, _dlt_deleted_ts IS NOT NULL FROM t_nokey ORDER BY _dlt_load_id, a"
+        ).fetchall()
+        expected = [
+            (1, "x", False),
+            (2, "y", False),
+            (3, None, False),
+            (1, "x", True),
+            (2, "z", False),
+            (3, "n", False),
+            (4, "w", False),
+        ]
+        if rows != expected:
+            print(f"❌ STEP 13 FAILED: the keyless table was not appended: {rows}")
             return False
-        print("✅ STEP 13 PASSED: composite unique index merged; truly keyless table skipped")
+        print("✅ STEP 13 PASSED: composite unique index merged; keyless table appended")
         return True
 
     def _step_load_failure(self) -> None:

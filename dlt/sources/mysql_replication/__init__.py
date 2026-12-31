@@ -64,7 +64,7 @@ def mysql_replication(
         columns: dlt column hints per table.
         initial_snapshots (bool): Backfill selected tables before reading their changes.
         batch_size (int): Target Arrow batch size in rows.
-        write_disposition: Merge by row identity, or append change events.
+        write_disposition: Merge by row identity, or append change events. Tables without a row identity are always appended.
         reset (bool): Start from the current binlog position and repeat initial snapshots, if enabled.
         write_mode: Deprecated spelling of `write_disposition`.
         position_kind: Cursor format for a new or reset run. Resumes use the stored format.

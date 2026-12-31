@@ -64,7 +64,7 @@ def pg_replication(
         reset (bool): Start from the current WAL position and repeat initial snapshots, if enabled.
         initial_snapshots (bool): Backfill selected tables before reading their changes.
         batch_size (int): Target Arrow batch size in rows.
-        write_disposition: Merge by row identity, or append change events.
+        write_disposition: Merge by row identity, or append change events. Tables without a row identity are always appended.
         flush_slot (bool): Allow PostgreSQL to discard WAL up to the previously stored position.
         write_mode: Deprecated spelling of `write_disposition`.
         slot_wait (float): Seconds to wait for another reader to release the slot.

@@ -48,7 +48,7 @@ pipeline.run(
 )
 ```
 
-- Tables need a primary key or a unique index on whole, stored, non-null columns. Discovery skips new keyless tables with a warning. If a previously selected table loses its key or disappears, the run fails unless you explicitly exclude it. Discovery does not validate the binlog or replication permissions.
+- A table is merged by its row identity: its primary key, or else a unique index on whole, stored, non-null columns. A table without one is loaded append-only whatever `write_disposition` is: its snapshot and every change, including deletes marked by `_dlt_deleted_ts`, are new rows, and replayed changes or changes that overlap the snapshot load as duplicate rows. A table keeps how it is loaded until you load it again with `refresh="drop_sources"`: if a table loaded by its row identity loses it, the run fails. If a previously selected table disappears, the run fails unless you explicitly exclude it. Discovery does not validate the binlog or replication permissions.
 - New or reset runs use file positions by default. Set `position_kind="gtid"` on a server with `gtid_mode=ON` to use GTID positions instead. Resumes use the saved format regardless of this setting.
 - XA changes load on commit, not on prepare, and rolled-back changes never load. An unresolved prepare can hold back the resume position and defer snapshots for newly added tables. With file positions, intervening committed changes may be replayed; use `merge` to avoid duplicate destination rows.
 - cdcx fails on schema transitions where the old row layout cannot be recovered, such as unread rows written before a column was dropped. dlt does not advance the saved position on a failed read.

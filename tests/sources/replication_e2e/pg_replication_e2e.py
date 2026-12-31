@@ -433,7 +433,7 @@ class PostgreSQLReplicationE2eTest(DltE2eTest):
         assert self.query_duckdb(query).fetchall() == [("Publication removal",)]
 
     def _step_keyless(self) -> bool:
-        """Use an explicit, composite replica identity but skip truly keyless tables."""
+        """Merge by an explicit, composite replica identity and append keyless tables."""
         print("\n📊 STEP 11: Tables without a primary key")
         full = f"{self.schema_name}.t_nokey_full"
         plain = f"{self.schema_name}.t_nokey_plain"
@@ -467,6 +467,7 @@ class PostgreSQLReplicationE2eTest(DltE2eTest):
         try:
             self._exec_pg(
                 f"UPDATE {plain} SET b = 'still writable'",
+                f"UPDATE {full} SET b = 'z' WHERE a = 2",
                 f"UPDATE {indexed} SET id = 3, v = 'moved' WHERE tenant = 1 AND id = 1",
                 f"DELETE FROM {indexed} WHERE tenant = 1 AND id = 2",
             )
@@ -485,12 +486,17 @@ class PostgreSQLReplicationE2eTest(DltE2eTest):
                 "SELECT table_name FROM information_schema.tables"
             ).fetchall()
         ]
-        if {"t_nokey_plain", "t_nokey_full"}.intersection(tables):
-            print("❌ STEP 11 FAILED: a table without a primary key was replicated")
+        if "t_nokey_plain" in tables:
+            print("❌ STEP 11 FAILED: a table outside the publication was replicated")
             return False
-        print(
-            "✅ STEP 11 PASSED: replica identity index merged; truly keyless tables were excluded"
-        )
+        # without a row identity the snapshot and every change are appended
+        rows = self.query_duckdb(
+            "SELECT a, b FROM t_nokey_full ORDER BY _dlt_load_id, a"
+        ).fetchall()
+        if rows != [(1, "x"), (2, "y"), (3, None), (2, "z")]:
+            print(f"❌ STEP 11 FAILED: the keyless table was not appended: {rows}")
+            return False
+        print("✅ STEP 11 PASSED: replica identity index merged; keyless table appended")
         return True
 
     def _step_toast(self) -> bool:

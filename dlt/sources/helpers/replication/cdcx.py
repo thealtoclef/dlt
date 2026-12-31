@@ -11,6 +11,7 @@ from typing import (
     Protocol,
     Set,
     Tuple,
+    cast,
 )
 
 import dlt
@@ -18,8 +19,17 @@ from dlt.common import logger
 from dlt.common.exceptions import MissingDependencyException
 from dlt.common.libs.pyarrow import pyarrow as pa
 from dlt.common.pipeline import SupportsPipeline
-from dlt.common.schema.typing import TTableSchemaColumns
-from dlt.common.schema.utils import dlt_id_column, dlt_load_id_column
+from dlt.common.schema.typing import (
+    TColumnSchema,
+    TTableSchema,
+    TTableSchemaColumns,
+    TWriteDisposition,
+)
+from dlt.common.schema.utils import (
+    dlt_id_column,
+    dlt_load_id_column,
+    get_columns_names_with_prop,
+)
 from dlt.common.storages.load_package import load_package_state
 from dlt.extract import DltResource
 from dlt.extract.items import DataItemWithMeta
@@ -99,15 +109,38 @@ def replication_resource(
     if max_snapshot_chunks_per_run is not None and max_snapshot_chunks_per_run < 1:
         raise ValueError("max_snapshot_chunks_per_run must be at least 1")
 
+    ignored_identity: Set[str] = set()
+
+    def get_loaded_table(name: str) -> Optional[TTableSchema]:
+        schema = dlt.current.source_schema()
+        return schema.tables.get(schema.naming.normalize_table_identifier(name))
+
     def with_table(
         item: Any, name: str, identity: Optional[List[str]] = None, replace: bool = False
     ) -> DataItemWithMeta:
+        disposition: TWriteDisposition
+        if replace:
+            disposition = "replace"
+        elif identity:
+            disposition = write_disposition
+        else:
+            # there is no key to merge by
+            disposition = "append"
+        user_columns = columns.get(name, {})
+        if not identity:
+            # a primary key hint would make the table look keyed in the schema
+            user_columns = {
+                column_name: cast(
+                    TColumnSchema, {k: v for k, v in column.items() if k != "primary_key"}
+                )
+                for column_name, column in user_columns.items()
+            }
         hints = dlt.mark.make_hints(
             table_name=name,
-            write_disposition="replace" if replace else write_disposition,
+            write_disposition=disposition,
             primary_key=identity,
             columns={
-                **columns.get(name, {}),
+                **user_columns,
                 **replication_columns(),
                 C_DLT_ID: dlt_id_column(),
                 C_DLT_LOAD_ID: dlt_load_id_column(),
@@ -123,9 +156,30 @@ def replication_resource(
             for field in batch.schema
             if field.metadata and field.metadata.get(b"cdcx.identity") == b"true"
         ]
-        if not identity:
-            raise DataLossError(f"cdcx did not supply a row identity for {schema_name}.{name}")
-        return with_table(_load_batch(batch, load_id), name, identity, replace)
+        table = get_loaded_table(name)
+        if table is None:
+            keyed = bool(identity)
+            if not keyed:
+                logger.warning(
+                    f"{schema_name}.{name} has no row identity: its rows and changes are appended"
+                )
+        else:
+            # a loaded table keeps its row identity until it is dropped from the schema
+            keyed = bool(get_columns_names_with_prop(table, "primary_key"))
+            if not keyed and identity and write_disposition == "merge":
+                if name not in ignored_identity:
+                    ignored_identity.add(name)
+                    logger.warning(
+                        f"{schema_name}.{name} was loaded without a row identity and is still"
+                        ' appended. Load it again with `refresh="drop_sources"` to merge it.'
+                    )
+        if keyed and not identity:
+            raise DataLossError(
+                f"cdcx did not supply a row identity for {schema_name}.{name}, which is loaded"
+                " by its row identity. Restore the identity, or load the table again with"
+                ' `refresh="drop_sources"` or exclude it.'
+            )
+        return with_table(_load_batch(batch, load_id), name, identity if keyed else None, replace)
 
     def snapshot(
         native: NativeReplication, name: str, position: str, load_id: str, replace: bool = False
@@ -135,7 +189,8 @@ def replication_resource(
             for batch in native.snapshot_chunk(chunk, position):
                 empty = False
                 yield with_batch(batch, name, load_id, replace)
-        if empty and replace:
+        # a table that is not loaded yet has nothing to replace and no row identity to keep
+        if empty and replace and get_loaded_table(name) is not None:
             yield with_table(dlt.mark.materialize_table_schema(), name, replace=True)
 
     def snapshot_in_chunks(
@@ -171,6 +226,7 @@ def replication_resource(
         native = native_factory(connection, snapshot_connection)
         state = dlt.current.resource_state()
         enrolled = state.get("tables")
+        ignored_identity.clear()
         known = set(enrolled or ())
         table_names = select_tables(connection, known)
         tables = [(schema_name, name) for name in table_names]
